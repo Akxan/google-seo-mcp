@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-11
+
 ### Added
 - **AI Overviews and AI Mode traffic from Search Console.** `gsc_search_analytics` and `gsc_compare_periods` take `scope: "generativeAi"`, the Search Analytics API's new scope that counts only clicks and impressions on links inside AI Overviews and AI Mode (data from 2026-05-18; web, webMultimodal or discover; grouped by page, country, device or date, never by query, and without position). `gsc_site_snapshot` now reports the AI share of clicks and impressions with the previous period, so GEO work can be judged on real Google numbers instead of page scores.
 - **Branded vs non-branded queries.** New `brandedClassification` dimension and filter (`BRANDED`/`NON_BRANDED`, equals only, not combinable with a query filter; from 2026-02-21, only for properties with enough volume) in `gsc_search_analytics`, `gsc_compare_periods` and every tool that takes filters; `gsc_site_snapshot` adds the split, or says when Google does not classify the property.
@@ -280,7 +282,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
 [unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.10.0...HEAD
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.11.0...v0.12.0
