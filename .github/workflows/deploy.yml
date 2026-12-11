@@ -45,4 +45,15 @@ jobs:
           printf '%s\n' "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
       - name: Trigger self-update on the server
         if: steps.docs.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
-        run: ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" deploy
+        # Runner-to-server SSH sometimes times out before reaching sshd (seen twice on 2026-12-11; nothing in the server's
+        # sshd or fail2ban logs). Retry only ssh's own failure (exit 255); any other code is the deploy script failing.
+        run: |
+          for attempt in 1 2 3; do
+            ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 \
+              "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" deploy && exit 0
+            status=$?
+            [ "$status" -ne 255 ] && exit "$status"
+            echo "::warning::SSH to the server failed (attempt $attempt of 3); retrying in 20 s"
+            sleep 20
+          done
+          exit 255
