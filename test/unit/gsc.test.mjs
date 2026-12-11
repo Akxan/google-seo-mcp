@@ -93,3 +93,37 @@ test("summarizeInspection does not call a URL orphaned on a partial inspection r
   const full = summarizeInspection("https://example.com/b", { indexStatusResult: { verdict: "PASS", lastCrawlTime: "2026-09-16T01:58:56Z" } });
   assert.equal(full.orphan, true);
 });
+
+test("summarizeAiFeatures reports AI Overviews/AI Mode share and only compares when the previous period has AI data", async () => {
+  const { summarizeAiFeatures, AI_SCOPE_FROM } = await import("../../dist/tools/gsc.js");
+  const row = (clicks, impressions) => ({ keys: {}, clicks, impressions, ctr: impressions ? clicks / impressions : null, position: null });
+  const s = summarizeAiFeatures([row(101, 7195)], [row(80, 6000)], { clicks: 509, impressions: 35347 }, { clicks: 400, impressions: 30000 }, "2026-10-12");
+  assert.equal(s.clicks, 101);
+  assert.equal(s.shareOfClicks, 0.198);
+  assert.equal(s.shareOfImpressions, 0.204);
+  assert.deepEqual(s.previous, { clicks: 80, impressions: 6000, shareOfClicks: 0.2 });
+  assert.ok(!/No comparison/.test(s.note));
+  const early = summarizeAiFeatures([row(5, 50)], [], { clicks: 10, impressions: 100 }, { clicks: 8, impressions: 90 }, "2026-05-01");
+  assert.equal(early.previous, undefined, "a previous period starting before the AI data must not read as zero");
+  assert.match(early.note, new RegExp(AI_SCOPE_FROM));
+  const none = summarizeAiFeatures([], [], { clicks: 0, impressions: 0 }, { clicks: 0, impressions: 0 }, "2026-11-01");
+  assert.equal(none.clicks, 0);
+  assert.equal(none.shareOfClicks, null);
+  assert.deepEqual(summarizeAiFeatures(new Error("boom"), [], { clicks: 1, impressions: 1 }, { clicks: 1, impressions: 1 }, "2026-11-01"), { error: "boom" });
+});
+
+test("summarizeBranded splits branded and non-branded rows and explains an unclassified property", async () => {
+  const { summarizeBranded } = await import("../../dist/tools/gsc.js");
+  const rows = [
+    { keys: { brandedClassification: "NON_BRANDED" }, clicks: 504, impressions: 35307, ctr: 0.0143, position: 9.1 },
+    { keys: { brandedClassification: "BRANDED" }, clicks: 5, impressions: 40, ctr: 0.125, position: 1.2 },
+  ];
+  const b = summarizeBranded(rows, 509);
+  assert.equal(b.branded.clicks, 5);
+  assert.equal(b.nonBranded.clicks, 504);
+  assert.equal(b.brandedShareOfClicks, 0.01);
+  const empty = summarizeBranded([], 10);
+  assert.match(empty.note, /enough query volume/);
+  assert.equal(summarizeBranded([rows[0]], 504).branded.clicks, 0);
+  assert.deepEqual(summarizeBranded(new Error("x"), 1), { error: "x" });
+});

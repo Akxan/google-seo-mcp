@@ -8,10 +8,19 @@ import { wpPostIndexForHost } from "./wp.js";
 import { collectSitemapUrls, fetchWithTimeout } from "./web.js";
 import * as cheerio from "cheerio";
 
-const DIMENSIONS = ["query", "page", "country", "device", "date", "hour", "searchAppearance"] as const;
+const DIMENSIONS = ["query", "page", "country", "device", "date", "hour", "searchAppearance", "brandedClassification"] as const;
 // The API accepts only these as *filter* dimensions; filtering on "date" is rejected with HTTP 400.
-const FILTER_DIMENSIONS = ["query", "page", "country", "device", "searchAppearance"] as const;
-const SEARCH_TYPES = ["web", "image", "video", "news", "discover", "googleNews"] as const;
+const FILTER_DIMENSIONS = ["query", "page", "country", "device", "searchAppearance", "brandedClassification"] as const;
+const SEARCH_TYPES = ["web", "image", "video", "news", "discover", "googleNews", "webMultimodal"] as const;
+// scope=generativeAi (AI Overviews + AI Mode) exists only for these types; data starts 2026-05-18.
+const AI_SCOPE_TYPES = new Set(["web", "webMultimodal", "discover"]);
+export const AI_SCOPE_FROM = "2026-05-18";
+export const BRANDED_FROM = "2026-02-21";
+const SCOPES = ["overall", "generativeAi"] as const;
+const scopeField = z
+  .enum(SCOPES)
+  .default("overall")
+  .describe(`'generativeAi': only clicks/impressions from links in AI Overviews and AI Mode (searchType web, webMultimodal or discover; data from ${AI_SCOPE_FROM}). No position, and no query, searchAppearance or brandedClassification grouping or query filter.`);
 const OPERATORS = ["equals", "notEquals", "contains", "notContains", "includingRegex", "excludingRegex"] as const;
 
 const siteUrl = z
@@ -26,7 +35,7 @@ const FILTERS_HELP = "Scope the analysis, e.g. page contains '/es/' for one lang
 const filterSchema = z.object({
   dimension: z.enum(FILTER_DIMENSIONS),
   operator: z.enum(OPERATORS).default("equals"),
-  expression: z.string().describe("Value; device: DESKTOP/MOBILE/TABLET, country: 3-letter code like 'usa'."),
+  expression: z.string().describe("Value; device: DESKTOP/MOBILE/TABLET, country: 3-letter code like 'usa', brandedClassification: BRANDED/NON_BRANDED (equals only, not with a query filter)."),
 });
 
 export type Row = { keys: Record<string, string>; clicks: number; impressions: number; ctr: number | null; position: number | null };
@@ -128,24 +137,57 @@ export async function query(params: {
   filters?: z.infer<typeof filterSchema>[];
   dataState?: string;
   aggregationType?: string;
+  scope?: (typeof SCOPES)[number];
 }) {
-  const res = await searchConsole().searchanalytics.query({
-    siteUrl: params.siteUrl,
-    requestBody: {
-      startDate: resolveDate(params.startDate),
-      endDate: resolveDate(params.endDate),
-      dimensions: [...params.dimensions],
-      type: params.searchType,
-      rowLimit: params.rowLimit,
-      startRow: params.startRow,
-      dataState: params.dataState,
-      aggregationType: params.aggregationType,
-      dimensionFilterGroups: params.filters?.length
-        ? [{ groupType: "and", filters: params.filters.map((f) => ({ dimension: f.dimension, operator: f.operator, expression: f.expression })) }]
-        : undefined,
-    },
-  });
+  // googleapis' typings predate `scope` (2026); the REST endpoint takes it as a plain body field.
+  const requestBody: searchconsole_v1.Schema$SearchAnalyticsQueryRequest & { scope?: string } = {
+    startDate: resolveDate(params.startDate),
+    endDate: resolveDate(params.endDate),
+    dimensions: [...params.dimensions],
+    type: params.searchType,
+    rowLimit: params.rowLimit,
+    startRow: params.startRow,
+    dataState: params.dataState,
+    aggregationType: params.aggregationType,
+    dimensionFilterGroups: params.filters?.length
+      ? [{ groupType: "and", filters: params.filters.map((f) => ({ dimension: f.dimension, operator: f.operator, expression: f.expression })) }]
+      : undefined,
+  };
+  if (params.scope && params.scope !== "overall") {
+    if (params.searchType && !AI_SCOPE_TYPES.has(params.searchType)) throw new Error(`scope 'generativeAi' only works with searchType web, webMultimodal or discover (got '${params.searchType}').`);
+    requestBody.scope = params.scope;
+  }
+  const res = await searchConsole().searchanalytics.query({ siteUrl: params.siteUrl, requestBody });
   return mapRows(res.data.rows, params.dimensions);
+}
+
+type Totals = { clicks: number; impressions: number };
+const share = (part: number, whole: number) => (whole ? round(part / whole, 3) : null);
+
+/** Snapshot block for AI Overviews + AI Mode (scope=generativeAi): totals, share of all search, change. Pure: exported for tests. */
+export function summarizeAiFeatures(cur: Row[] | Error, prev: Row[] | Error, total: Totals, prevTotal: Totals, prevStart: string) {
+  if (cur instanceof Error) return { error: cur.message };
+  const c = cur[0] ?? { clicks: 0, impressions: 0, ctr: null };
+  const p = prev instanceof Error ? undefined : (prev[0] ?? { clicks: 0, impressions: 0 });
+  const prevComplete = prevStart >= AI_SCOPE_FROM;
+  return {
+    clicks: c.clicks,
+    impressions: c.impressions,
+    ctr: c.ctr,
+    shareOfClicks: share(c.clicks, total.clicks),
+    shareOfImpressions: share(c.impressions, total.impressions),
+    previous: p && prevComplete ? { clicks: p.clicks, impressions: p.impressions, shareOfClicks: share(p.clicks, prevTotal.clicks) } : undefined,
+    note: `Clicks and impressions on links inside AI Overviews and AI Mode, already counted in totals; no query or position data.${prevComplete ? "" : ` No comparison: AI data starts ${AI_SCOPE_FROM}.`}`,
+  };
+}
+
+/** Snapshot block for branded vs non-branded queries. Google classifies only properties with enough volume. Pure: exported for tests. */
+export function summarizeBranded(rows: Row[] | Error, totalClicks: number) {
+  if (rows instanceof Error) return { error: rows.message };
+  if (!rows.length) return { note: `Not classified: Google labels branded queries only for properties with enough query volume (data from ${BRANDED_FROM}).` };
+  const pick = (k: string) => { const r = rows.find((x) => x.keys.brandedClassification === k); return r ? { clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position } : { clicks: 0, impressions: 0, ctr: null, position: null }; };
+  const branded = pick("BRANDED");
+  return { branded, nonBranded: pick("NON_BRANDED"), brandedShareOfClicks: share(branded.clicks, totalClicks) };
 }
 
 export function registerSearchConsoleTools(server: McpServer) {
@@ -167,13 +209,14 @@ export function registerSearchConsoleTools(server: McpServer) {
     {
       title: "Search Console performance report",
       description:
-        "Search performance (clicks, impressions, CTR, position) grouped by query, page, country, device, date or searchAppearance, with filters and pagination.",
+        "Search performance (clicks, impressions, CTR, position) grouped by query, page, country, device, date, searchAppearance or brandedClassification (branded vs non-branded, from 2026-02-21, larger properties only), with filters and pagination. scope='generativeAi' limits it to AI Overviews and AI Mode.",
       inputSchema: {
         siteUrl,
         startDate: dateField("Start"),
         endDate: dateField("End"),
         dimensions: z.array(z.enum(DIMENSIONS)).default(["query"]).describe("Group-by; [] for totals, ['date'] for a trend."),
-        searchType: z.enum(SEARCH_TYPES).default("web"),
+        searchType: z.enum(SEARCH_TYPES).default("web").describe("'webMultimodal': Google Lens, Circle to Search and image uploads."),
+        scope: scopeField,
         rowLimit: z.number().int().min(1).max(25000).default(100),
         startRow: z.number().int().min(0).default(0).describe("Pagination offset."),
         filters: z.array(filterSchema).optional().describe("All filters are AND-ed."),
@@ -193,6 +236,7 @@ export function registerSearchConsoleTools(server: McpServer) {
         siteUrl: args.siteUrl,
         startDate: resolveDate(args.startDate),
         endDate: resolveDate(args.endDate),
+        scope: args.scope === "overall" ? undefined : args.scope,
         rowCount: rows.length,
         totalsOfReturnedRows: totals,
         rows: flatten(rows),
@@ -205,11 +249,11 @@ export function registerSearchConsoleTools(server: McpServer) {
     {
       title: "Compare two periods in Search Console",
       description:
-        "Compare a current and a previous period by query, page, country, device, searchAppearance or date; rows carry deltas, sorted by click change (winners and losers).",
+        "Compare a current and a previous period by query, page, country, device, searchAppearance, brandedClassification or date; rows carry deltas, sorted by click change (winners and losers).",
       inputSchema: {
         siteUrl,
         dimension: z
-          .enum(["query", "page", "country", "device", "searchAppearance", "date"])
+          .enum(["query", "page", "country", "device", "searchAppearance", "brandedClassification", "date"])
           .default("page")
           .describe("What to compare. 'date' pairs no keys between the periods, so use it for a day-by-day trend, not for winners/losers."),
         currentStart: dateField("Current period start"),
@@ -217,6 +261,7 @@ export function registerSearchConsoleTools(server: McpServer) {
         previousStart: dateField("Previous period start"),
         previousEnd: dateField("Previous period end"),
         searchType: z.enum(SEARCH_TYPES).default("web"),
+        scope: scopeField,
         rowLimit: z.number().int().min(1).max(5000).default(500).describe("Rows fetched per period before joining."),
         filters: z.array(filterSchema).optional(),
         top: z.number().int().min(1).max(500).default(50).describe("How many winners and losers to return."),
@@ -255,6 +300,7 @@ export function registerSearchConsoleTools(server: McpServer) {
         siteUrl: args.siteUrl,
         dimension: args.dimension,
         dataState: args.dataState,
+        scope: args.scope === "overall" ? undefined : args.scope,
         current: { start: resolveDate(args.currentStart), end: resolveDate(args.currentEnd), clicks: sum(current, "clicks"), impressions: sum(current, "impressions") },
         previous: { start: resolveDate(args.previousStart), end: resolveDate(args.previousEnd), clicks: sum(previous, "clicks"), impressions: sum(previous, "impressions") },
         winners: merged.filter((r) => r.clicksDelta > 0).slice(0, args.top),
@@ -507,7 +553,7 @@ export function registerSearchConsoleTools(server: McpServer) {
         });
         return { page, questions: questions.length, impressions: list.reduce((s, r) => s + r.impressions, 0), clicks: list.reduce((s, r) => s + r.clicks, 0), faqSchema: info?.faqSchema ?? null, unansweredQuestions: info ? questions.filter((q) => !q.headingAnswers).length : null, topQuestions: questions.slice(0, 15) };
       });
-      return { siteUrl: args.siteUrl, period: { start: resolveDate(args.startDate), end: resolveDate(args.endDate) }, ...truncationOf(rows.length), questionQueries: qs.length, pagesWithQuestions: pages.length, pages: pages.slice(0, args.top), suggestion: "For pages with unanswered questions: add an H2/H3 phrased like the query with a 40-60 word direct answer, and mark the section up as FAQPage." };
+      return { siteUrl: args.siteUrl, period: { start: resolveDate(args.startDate), end: resolveDate(args.endDate) }, ...truncationOf(rows.length), questionQueries: qs.length, pagesWithQuestions: pages.length, pages: pages.slice(0, args.top), suggestion: "For pages with unanswered questions: add an H2/H3 phrased like the query with a 40-60 word direct answer, and mark the section up as FAQPage (Google stopped showing FAQ rich results on 2026-05-07; the markup still gives AI answers a clean question-answer pair)." };
     }),
   );
 
@@ -515,7 +561,7 @@ export function registerSearchConsoleTools(server: McpServer) {
     "gsc_rich_results_report",
     {
       title: "Search appearance / rich results report",
-      description: "Show how the site appears in Google results: clicks and impressions per search appearance type (rich results, FAQ, review snippet, video, AMP, translated results, Discover...), and the top pages for each appearance type.",
+      description: "Show how the site appears in Google results: clicks and impressions per search appearance type (rich results, review snippet, video, AMP, translated results, Discover...), and the top pages for each appearance type.",
       inputSchema: {
         siteUrl,
         startDate: dateField("Start").default("90daysAgo"),
@@ -543,7 +589,7 @@ export function registerSearchConsoleTools(server: McpServer) {
     {
       title: "Site snapshot (one-call overview)",
       description:
-        "One call that answers 'how is the site doing': totals for the period and the previous period of equal length (clicks, impressions, CTR, position with deltas), top queries, top pages, device and country split, and the biggest winners/losers by page. Use this first when asked for an overview or a report.",
+        "One call that answers 'how is the site doing': totals for the period and the previous period of equal length (clicks, impressions, CTR, position with deltas), the share coming from AI Overviews and AI Mode, branded vs non-branded split, top queries, top pages, device and country split, and the biggest winners/losers by page. Use this first when asked for an overview or a report.",
       inputSchema: {
         siteUrl,
         days: z.number().int().min(7).max(180).default(28),
@@ -561,6 +607,17 @@ export function registerSearchConsoleTools(server: McpServer) {
       const prevEnd = resolveDate(`${args.days + lag}daysAgo`);
       const prevStart = resolveDate(`${2 * args.days + lag - 1}daysAgo`);
       const base = { siteUrl: args.siteUrl, searchType: args.searchType, filters: args.filters, dataState: args.dataState, aggregationType: args.aggregationType };
+      const filterDims = new Set((args.filters ?? []).map((f) => f.dimension));
+      // The AI scope rejects query/searchAppearance/brandedClassification filters; branded rows cannot be combined with a query filter.
+      const aiOk = AI_SCOPE_TYPES.has(args.searchType) && !["query", "searchAppearance", "brandedClassification"].some((d) => filterDims.has(d as never));
+      const brandOk = !filterDims.has("query") && !filterDims.has("brandedClassification");
+      const soft = (p: Promise<Row[]>) => p.catch((e: Error) => e);
+      // Started now, awaited after the main queries: errors are caught by soft(), so nothing rejects unobserved.
+      const extras = Promise.all([
+        aiOk ? soft(query({ ...base, startDate: start, endDate: end, dimensions: [], rowLimit: 1, scope: "generativeAi" })) : null,
+        aiOk ? soft(query({ ...base, startDate: prevStart, endDate: prevEnd, dimensions: [], rowLimit: 1, scope: "generativeAi" })) : null,
+        brandOk ? soft(query({ ...base, startDate: start, endDate: end, dimensions: ["brandedClassification"], rowLimit: 5 })) : null,
+      ]);
       const [tot, prevTot, queries, pages, prevPages, devices, countries, daily] = await Promise.all([
         query({ ...base, startDate: start, endDate: end, dimensions: [], rowLimit: 1 }),
         query({ ...base, startDate: prevStart, endDate: prevEnd, dimensions: [], rowLimit: 1 }),
@@ -571,6 +628,7 @@ export function registerSearchConsoleTools(server: McpServer) {
         query({ ...base, startDate: start, endDate: end, dimensions: ["country"], rowLimit: args.top }),
         query({ ...base, startDate: start, endDate: end, dimensions: ["date"], rowLimit: 200 }),
       ]);
+      const [aiCur, aiPrev, brand] = await extras;
       const t = tot[0] ?? { clicks: 0, impressions: 0, ctr: null, position: null };
       const pv = prevTot[0] ?? { clicks: 0, impressions: 0, ctr: null, position: null };
       const pct = (c: number, p: number) => (p ? round(((c - p) / p) * 100, 1) : null);
@@ -583,6 +641,8 @@ export function registerSearchConsoleTools(server: McpServer) {
         period: { start, end, days: args.days, dataState: args.dataState },
         previousPeriod: { start: prevStart, end: prevEnd },
         totals: { clicks: t.clicks, impressions: t.impressions, ctr: t.ctr, position: t.position, clicksChangePct: pct(t.clicks, pv.clicks), impressionsChangePct: pct(t.impressions, pv.impressions), positionChange: t.position != null && pv.position != null ? round(t.position - pv.position, 2) : null, previous: { clicks: pv.clicks, impressions: pv.impressions, ctr: pv.ctr, position: pv.position } },
+        aiFeatures: aiOk ? summarizeAiFeatures(aiCur!, aiPrev!, t, pv, prevStart) : undefined,
+        branded: brandOk ? summarizeBranded(brand!, t.clicks) : undefined,
         topQueries: flatten(queries),
         topPages: flatten(pages.slice(0, args.top)),
         devices: flatten(devices),
