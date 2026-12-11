@@ -165,6 +165,8 @@ Lookup order: `GOOGLE_CREDENTIALS_JSON` (inline) → `GOOGLE_APPLICATION_CREDENT
 
 **Gmail attachments (optional):** enable the Gmail API on the same Google Cloud project, create an OAuth client of type *Desktop app*, then run `npm run auth -- --gmail --client-secret ./client_secret.json` once. It writes `~/.config/google-seo-mcp/gmail.json` (read-only scope); point `GMAIL_CREDENTIALS` at it (on a server: `secrets/gmail.json`).
 
+> While the OAuth consent screen is in **Testing**, Google expires these refresh tokens after 7 days and the tools start failing with `invalid_grant`. For an authorization that lasts, publish the app (Google Auth Platform → Audience → *In production*); an unverified app works for up to 100 users after an "unverified app" warning on the sign-in screen. The same applies to `credentials.json` from the OAuth route above.
+
 ### Connect a client
 
 The server speaks standard MCP over **stdio** (a local process the client starts) and **Streamable HTTP** (a remote server, see [Running as a 24/7 HTTP server](#running-as-a-247-http-server)), so any MCP client works, not only Claude. For a remote server the recipe is the same everywhere: the URL `https://mcp.example.com/mcp` plus the header `Authorization: Bearer <token>`. For a local server the client needs nothing but the command, because the server reads `.env` from its own directory at startup (environment variables passed by the client take precedence).

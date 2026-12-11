@@ -105,6 +105,7 @@
 
 1. 「API 和服务 → 凭据」创建 **OAuth 客户端 ID**，类型选「桌面应用」，下载 `client_secret.json`。
    首次使用需要在「OAuth 同意屏幕」把自己的邮箱加为测试用户。
+   注意：同意屏幕处于「测试」状态时，Google 签发的刷新令牌 7 天后失效，工具会报 `invalid_grant`（Gmail 附件工具的 `gmail.json` 同理）。要长期有效，把应用发布为「正式版」（Google Auth Platform → 目标对象 → 发布应用）；未经验证的应用最多 100 个用户可用，登录时会先看到「未经验证的应用」提示。
 2. 运行一次：
    ```bash
    npm run auth -- --client-secret ./client_secret.json

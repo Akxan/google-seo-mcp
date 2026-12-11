@@ -92,7 +92,7 @@ export function formatError(err: unknown): string {
 
 function withHint(text: string): string {
   if (/invalid_grant|Token has been expired or revoked/i.test(text)) {
-    return `${text}\nHint: the Google authorization behind this token was revoked or expired. Sign in again on the dashboard (hosted service) or re-run \`npm run auth\` (self-hosted).`;
+    return `${text}\nHint: the Google authorization behind this token was revoked or expired. Hosted service: sign in again on the dashboard. Self-hosted: re-run \`npm run auth\` (Gmail tools: \`npm run auth -- --gmail\`, then copy the new gmail.json to the server's secrets/ and restart the container). If the OAuth consent screen in Google Cloud is still in Testing, Google expires these tokens after 7 days; publish the app (Audience → In production) so they last.`;
   }
   if (/Could not load the default credentials|GOOGLE_APPLICATION_CREDENTIALS/i.test(text)) {
     return `${text}\nHint: run \`npm run auth\` to authorize with your Google account, or set GOOGLE_APPLICATION_CREDENTIALS to a service-account JSON.`;
