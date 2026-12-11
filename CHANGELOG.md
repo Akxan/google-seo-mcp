@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - **Minimum Node.js is now 22.19** (was 22): `undici` moved to 8.x, which requires it. The Docker image and CI already run Node 26; only self-hosted installs on Node 22.0–22.18 need to upgrade. The SSRF guard (DNS-rebinding check in the socket lookup) was re-verified on undici 8.
 - Dependencies: `googleapis` 191, `sharp` 0.35.6, `image-size` 2.3.0.
 
+### Security
+- `cross-spawn` 7.1.2 (via the MCP SDK) fixes three Windows-only command and argument injection advisories; the server itself runs on Linux.
+- `css-what` is pinned to 8.1.0 through `overrides` (cheerio 1.2.0 still asks for 6.x) to fix three advisories about crafted or deeply nested selectors. Every selector the tools use is written in the code, never taken from input, and page audits were checked to produce identical results on both versions.
+
 ## [0.15.0] - 2026-12-11
 
 ### Added
