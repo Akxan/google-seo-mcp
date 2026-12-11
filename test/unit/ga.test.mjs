@@ -25,3 +25,13 @@ test("trackingGap warns below half and escalates below a fifth", () => {
   assert.match(s.note, /consent mode/);
   assert.match(s.note, /Search Console for search volume/);
 });
+
+test("isAiUkLanding spots Google's googsrc=ai-uk tag in a GA4 landing page with query string", async () => {
+  const { isAiUkLanding } = await import("../../dist/tools/ga.js");
+  assert.equal(isAiUkLanding("/christmas-in-seville/?googsrc=ai-uk"), true);
+  assert.equal(isAiUkLanding("/tours/?utm_source=x&googsrc=ai-uk&b=1"), true);
+  assert.equal(isAiUkLanding("/tours/?GOOGSRC=AI-UK#top"), true);
+  assert.equal(isAiUkLanding("/tours/?googsrc=ai-uk-test"), false);
+  assert.equal(isAiUkLanding("/tours/?mygoogsrc=ai-uk"), false);
+  assert.equal(isAiUkLanding("/googsrc=ai-uk/"), false, "only a query parameter counts");
+});

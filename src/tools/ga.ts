@@ -4,7 +4,7 @@ import type { analyticsdata_v1beta } from "googleapis";
 import { analyticsAdmin, analyticsData, getAuth } from "../google.js";
 import { google } from "googleapis";
 import { resolveDate, round, toNumber, tool } from "../util.js";
-import { normalizePath, query as gscQuery } from "./gsc.js";
+import { AI_SCOPE_FROM, normalizePath, query as gscQuery } from "./gsc.js";
 
 const propertyId = z
   .string()
@@ -262,6 +262,10 @@ export function compactAudienceClauses(clauses: AudienceFilterClauseLike[] | nul
   );
 }
 
+/** True when a GA4 landing page (path + query string) carries googsrc=ai-uk, Google's tag on UK clicks from its AI features. Pure: exported for tests. */
+export function isAiUkLanding(landing: string): boolean {
+  return /[?&]googsrc=ai-uk(?:[&#]|$)/i.test(landing);
+}
 
 /** Search Console counts every click from Google; GA4 only sees sessions whose tag fired and,
     under consent mode, whose visitor granted analytics_storage (in the EEA/UK that is only those
@@ -536,7 +540,7 @@ export function registerAnalyticsTools(server: McpServer) {
     {
       title: "Organic landing pages: GA4 + Search Console merged",
       description:
-        "One table per landing page combining GA4 organic-search behaviour (sessions, engagement rate, bounce rate, avg. session duration, key events) with Search Console performance (clicks, impressions, CTR, position) for the same period. Requires both the GA4 property and the Search Console property of the same site. Also flags a tracking gap when GA4 records far fewer organic sessions than Search Console clicks (consent mode, a missing tag), so use it to check GA4 figures before trusting them.",
+        "One table per landing page combining GA4 organic-search behaviour (sessions, engagement rate, bounce rate, avg. session duration, key events) with Search Console performance (clicks, impressions, CTR, position) for the same period. Requires both the GA4 property and the Search Console property of the same site. Per page it adds clicks from AI Overviews and AI Mode (Search Console) and GA4 sessions tagged googsrc=ai-uk (UK clicks from Google's AI features). Also flags a tracking gap when GA4 records far fewer organic sessions than Search Console clicks (consent mode, a missing tag), so use it to check GA4 figures before trusting them.",
       inputSchema: {
         propertyId,
         siteUrl: z.string().describe("Search Console property for the same site, e.g. 'sc-domain:example.com'."),
@@ -549,7 +553,7 @@ export function registerAnalyticsTools(server: McpServer) {
     tool(async (args) => {
       const start = resolveDate(args.startDate);
       const end = resolveDate(args.endDate);
-      const [gaRes, gscRows] = await Promise.all([
+      const [gaRes, gscRows, aiRows] = await Promise.all([
         analyticsData().properties.runReport({
           property: propertyName(args.propertyId),
           requestBody: {
@@ -561,13 +565,16 @@ export function registerAnalyticsTools(server: McpServer) {
           },
         }),
         gscQuery({ siteUrl: args.siteUrl, startDate: start, endDate: end, dimensions: ["page"], rowLimit: 5000 }),
+        // AI Overviews/AI Mode clicks per page; data starts 2026-05-18 and the scope can be refused, so it never fails the tool.
+        gscQuery({ siteUrl: args.siteUrl, startDate: start, endDate: end, dimensions: ["page"], rowLimit: 5000, scope: "generativeAi" }).catch((e: Error) => e),
       ]);
       const ga = tabulate(gaRes.data).rows;
-      type Merged = { path: string; sessions: number; activeUsers: number; engagementRate: number | null; bounceRate: number | null; avgSessionDurationSec: number | null; keyEvents: number; clicks: number; impressions: number; ctr: number | null; position: number | null; url: string | null };
+      type Merged = { path: string; sessions: number; activeUsers: number; engagementRate: number | null; bounceRate: number | null; avgSessionDurationSec: number | null; keyEvents: number; clicks: number; impressions: number; ctr: number | null; position: number | null; aiClicks: number; aiUkSessions: number; url: string | null };
       const merged = new Map<string, Merged>();
-      const blank = (path: string): Merged => ({ path, sessions: 0, activeUsers: 0, engagementRate: null, bounceRate: null, avgSessionDurationSec: null, keyEvents: 0, clicks: 0, impressions: 0, ctr: null, position: null, url: null });
+      const blank = (path: string): Merged => ({ path, sessions: 0, activeUsers: 0, engagementRate: null, bounceRate: null, avgSessionDurationSec: null, keyEvents: 0, clicks: 0, impressions: 0, ctr: null, position: null, aiClicks: 0, aiUkSessions: 0, url: null });
       for (const r of ga) {
-        const path = normalizePath("https://x" + String(r.landingPagePlusQueryString ?? "/").replace(/\?.*$/, ""));
+        const landing = String(r.landingPagePlusQueryString ?? "/");
+        const path = normalizePath("https://x" + landing.replace(/\?.*$/, ""));
         const e = merged.get(path) ?? blank(path);
         const n = (k: string) => (typeof r[k] === "number" ? (r[k] as number) : 0);
         const wSess = e.sessions + n("sessions");
@@ -577,6 +584,14 @@ export function registerAnalyticsTools(server: McpServer) {
         e.sessions = wSess;
         e.activeUsers += n("activeUsers");
         e.keyEvents += n("keyEvents");
+        // Since 2026-12-01 Google appends googsrc=ai-uk to organic links clicked in AI features by UK users.
+        if (isAiUkLanding(landing)) e.aiUkSessions += n("sessions");
+        merged.set(path, e);
+      }
+      for (const r of aiRows instanceof Error ? [] : aiRows) {
+        const path = normalizePath(r.keys.page);
+        const e = merged.get(path) ?? blank(path);
+        e.aiClicks += r.clicks;
         merged.set(path, e);
       }
       for (const r of gscRows) {
@@ -590,7 +605,7 @@ export function registerAnalyticsTools(server: McpServer) {
         merged.set(path, e);
       }
       const rows = [...merged.values()];
-      const totals = { sessions: rows.reduce((a, r) => a + r.sessions, 0), clicks: rows.reduce((a, r) => a + r.clicks, 0), impressions: rows.reduce((a, r) => a + r.impressions, 0) };
+      const totals = { sessions: rows.reduce((a, r) => a + r.sessions, 0), clicks: rows.reduce((a, r) => a + r.clicks, 0), impressions: rows.reduce((a, r) => a + r.impressions, 0), aiClicks: aiRows instanceof Error ? null : rows.reduce((a, r) => a + r.aiClicks, 0), aiUkSessions: rows.reduce((a, r) => a + r.aiUkSessions, 0) };
       const gap = trackingGap(totals.clicks, totals.sessions);
       const key = args.sortBy as keyof Merged;
       rows.sort((a, b) => ((b[key] as number) ?? 0) - ((a[key] as number) ?? 0));
@@ -602,6 +617,7 @@ export function registerAnalyticsTools(server: McpServer) {
         dataQuality: dataQuality(gaRes.data.metadata),
         totals,
         trackingGap: gap.severity === "none" ? undefined : gap,
+        aiNote: `aiClicks: Search Console clicks on links in AI Overviews and AI Mode (all countries, from ${AI_SCOPE_FROM}; already part of clicks)${aiRows instanceof Error ? ` - unavailable: ${aiRows.message}` : ""}. aiUkSessions: GA4 organic sessions whose landing URL carries googsrc=ai-uk, which Google adds only for UK users since 2026-12-01; shared links can carry it too.`,
         rows: rows.slice(0, args.limit),
       };
     }),
