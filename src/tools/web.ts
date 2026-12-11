@@ -617,6 +617,26 @@ export function failedAuditsByCategory(lh: PsiResponse["lighthouseResult"], max 
   return out;
 }
 
+/**
+ * Audits that estimate a saving, biggest first. Lighthouse 13 reports savings as metricSavings (LCP/FCP/TBT in ms, CLS
+ * unitless) on every audit, and its insight audits (render-blocking-insight, document-latency-insight, image-delivery-insight...)
+ * have details.type "table" or "checklist", not "opportunity": filtering on that type silently dropped the largest items.
+ * Pure: exported for tests.
+ */
+export function topOpportunities(lh: PsiResponse["lighthouseResult"], max = 8) {
+  const rows = [];
+  for (const x of Object.values(lh?.audits ?? {})) {
+    if (typeof x.score !== "number" || x.score >= 1) continue;
+    const m = x.metricSavings ?? {};
+    const savingsMs = Math.round(Math.max(m.LCP ?? 0, m.FCP ?? 0, m.TBT ?? 0, x.details?.overallSavingsMs ?? 0));
+    const cls = m.CLS ?? 0;
+    if (savingsMs <= 0 && cls <= 0) continue;
+    const metricSavings = Object.fromEntries(Object.entries(m).filter(([, v]) => typeof v === "number" && v > 0).map(([k, v]) => [k, k === "CLS" ? round(v, 3) : Math.round(v)]));
+    rows.push({ id: x.id, title: x.title, savingsMs, metricSavings: Object.keys(metricSavings).length ? metricSavings : undefined, score: x.score });
+  }
+  return rows.sort((a, b) => b.savingsMs - a.savingsMs || (b.metricSavings?.CLS ?? 0) - (a.metricSavings?.CLS ?? 0)).slice(0, max);
+}
+
 export function registerWebTools(server: McpServer) {
   server.registerTool(
     "page_audit",
@@ -686,11 +706,7 @@ export function registerWebTools(server: McpServer) {
         const lh = data.lighthouseResult;
         const audits = lh?.audits ?? {};
         const num = (id: string) => audits[id]?.numericValue;
-        const opportunities = Object.values(audits)
-          .filter((x) => x.details?.type === "opportunity" && (x.details.overallSavingsMs ?? 0) > 0)
-          .sort((x, y) => (y.details?.overallSavingsMs ?? 0) - (x.details?.overallSavingsMs ?? 0))
-          .slice(0, a.topOpportunities)
-          .map((x) => ({ id: x.id, title: x.title, savingsMs: Math.round(x.details?.overallSavingsMs ?? 0), score: x.score }));
+        const opportunities = topOpportunities(lh, a.topOpportunities);
         const originFallback = Boolean(data.loadingExperience?.origin_fallback);
         // PSI returns an empty loadingExperience (or origin_fallback) when the URL has too little CrUX traffic.
         const pageField = originFallback ? null : extractFieldData(data.loadingExperience);
@@ -844,6 +860,6 @@ export interface PsiResponse {
     lighthouseVersion?: string;
     configSettings?: { locale?: string };
     categories?: Record<string, { score?: number | null; auditRefs?: { id: string }[] }>;
-    audits?: Record<string, { id: string; title: string; score?: number | null; scoreDisplayMode?: string; numericValue?: number; details?: { type?: string; overallSavingsMs?: number } }>;
+    audits?: Record<string, { id: string; title: string; score?: number | null; scoreDisplayMode?: string; numericValue?: number; metricSavings?: Record<string, number>; details?: { type?: string; overallSavingsMs?: number } }>;
   };
 }

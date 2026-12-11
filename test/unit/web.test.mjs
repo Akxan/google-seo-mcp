@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseRobots, robotsAllows, extractJsonLdTypes, sizesToPx, collectIcons, pickFavicon, parseLinkHeader, parseSitemapAlternates, extractFieldData, failedAuditsByCategory, normalizeRobotsPath, robotsPathMatches, withCacheBuster, stripCacheBuster, cacheInfo, CACHE_BUST_PARAM, collectSitemapUrls, auditPage } from "../../dist/tools/web.js";
+import { parseRobots, robotsAllows, extractJsonLdTypes, sizesToPx, collectIcons, pickFavicon, parseLinkHeader, parseSitemapAlternates, extractFieldData, failedAuditsByCategory, topOpportunities, normalizeRobotsPath, robotsPathMatches, withCacheBuster, stripCacheBuster, cacheInfo, CACHE_BUST_PARAM, collectSitemapUrls, auditPage } from "../../dist/tools/web.js";
 import http from "node:http";
 import * as cheerio from "cheerio";
 import { normalizeUrl, cleanUrl } from "../../dist/tools/crawl.js";
@@ -294,6 +294,31 @@ test("failedAuditsByCategory groups by the requesting category, skips passes and
   assert.deepEqual(failed.seo, [{ id: "meta-description", title: "No meta description", score: 0 }]);
   assert.equal(failed["best-practices"][0].id, "is-on-https");
   assert.deepEqual(failedAuditsByCategory(undefined), {});
+});
+
+test("topOpportunities ranks Lighthouse 13 insight audits by metricSavings, not only details.type 'opportunity'", () => {
+  // Shapes from a real Lighthouse 13.7 run: the biggest savings sit on insight audits whose details.type is table/checklist.
+  const lh = {
+    audits: {
+      "document-latency-insight": { id: "document-latency-insight", title: "Document request latency", score: 0, metricSavings: { LCP: 2150, FCP: 2150 }, details: { type: "checklist" } },
+      "render-blocking-insight": { id: "render-blocking-insight", title: "Render-blocking requests", score: 0, metricSavings: { LCP: 750, FCP: 750 }, details: { type: "table" } },
+      "unused-javascript": { id: "unused-javascript", title: "Reduce unused JavaScript", score: 0, metricSavings: { LCP: 150, FCP: 0 }, details: { type: "opportunity", overallSavingsMs: 130 } },
+      "server-response-time": { id: "server-response-time", title: "Server responded quickly", score: 1, metricSavings: { LCP: 0, FCP: 0 }, details: { type: "opportunity", overallSavingsMs: 0 } },
+      "cls-culprits-insight": { id: "cls-culprits-insight", title: "Layout shift culprits", score: 0, metricSavings: { CLS: 0.1234 }, details: { type: "list" } },
+      "legacy-opportunity": { id: "legacy-opportunity", title: "Old-style audit", score: 0.5, details: { type: "opportunity", overallSavingsMs: 300 } },
+      "passed-insight": { id: "passed-insight", title: "Fine", score: 1, metricSavings: { LCP: 500 } },
+      "informative": { id: "informative", title: "Info", score: null, metricSavings: { LCP: 900 } },
+    },
+  };
+  const top = topOpportunities(lh, 10);
+  assert.deepEqual(top.map((t) => t.id), ["document-latency-insight", "render-blocking-insight", "legacy-opportunity", "unused-javascript", "cls-culprits-insight"]);
+  assert.equal(top[0].savingsMs, 2150);
+  assert.deepEqual(top[0].metricSavings, { LCP: 2150, FCP: 2150 });
+  assert.deepEqual(top[3].metricSavings, { LCP: 150 }, "zero savings are dropped from the breakdown");
+  assert.equal(top[2].metricSavings, undefined);
+  assert.deepEqual(top[4].metricSavings, { CLS: 0.123 });
+  assert.equal(topOpportunities(lh, 2).length, 2);
+  assert.deepEqual(topOpportunities(undefined), []);
 });
 
 test("cruxRating applies Google's thresholds and stays silent for metrics without one", () => {

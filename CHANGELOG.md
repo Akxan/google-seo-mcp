@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- **`pagespeed` returned no opportunities since PageSpeed moved to Lighthouse 13.** It kept only audits whose `details.type` was `"opportunity"`, but Lighthouse 13's insight audits (`document-latency-insight`, `render-blocking-insight`, `image-delivery-insight`, `cache-insight`...) report their savings as `metricSavings` on table or checklist details, so the largest items were dropped and many pages came back with an empty list. Opportunities are now ranked by the largest LCP, FCP or TBT saving of any failing audit (CLS-only savings included), and each one carries its per-metric `metricSavings`.
+
 ## [0.14.0] - 2026-11-27
 
 ### Security
