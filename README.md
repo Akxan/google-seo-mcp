@@ -62,7 +62,7 @@ Plus `google_auth_status` for diagnostics, and `oauth_list_grants` / `oauth_revo
 
 | Layer | Choice | Notes |
 |---|---|---|
-| Runtime | Node.js ≥ 22, TypeScript 5, ES modules | no build-time codegen, `tsc` only; `googleapis` requires Node 22 |
+| Runtime | Node.js ≥ 22.19, TypeScript 5, ES modules | no build-time codegen, `tsc` only; `undici` 8 requires Node 22.19 |
 | Protocol | `@modelcontextprotocol/sdk` | stdio for local clients, stateless Streamable HTTP for servers |
 | Google | `googleapis` (Search Console v1, Analytics Data v1beta, Analytics Admin v1beta, Gmail v1 read-only, optional) + `google-auth-library` | REST clients, no gRPC; service account or OAuth |
 | Web audits | `cheerio`, `image-size`, `sharp`, native `fetch` | PageSpeed Insights, CrUX (history and latest record with the LCP sub-part breakdown), Google Search Status Dashboard (core and spam update dates), Knowledge Graph, Wikidata, Wikimedia pageviews, Internet Archive CDX, Google Autocomplete, IndexNow, Perplexity, Brave, Places APIs over HTTPS |
@@ -139,7 +139,7 @@ flowchart LR
 
 ## Quick start
 
-Requirements: Node 22+, a Google Cloud project with the **Search Console API**, **Google Analytics Data API** and **Google Analytics Admin API** enabled.
+Requirements: Node 22.19+, a Google Cloud project with the **Search Console API**, **Google Analytics Data API** and **Google Analytics Admin API** enabled.
 
 ```bash
 git clone https://github.com/Akxan/google-seo-mcp.git

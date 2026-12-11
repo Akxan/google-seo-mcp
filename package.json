@@ -71,7 +71,7 @@
     "googleapis": "^191.0.0",
     "image-size": "^2.3.0",
     "sharp": "^0.35.6",
-    "undici": "^7.30.2",
+    "undici": "^8.14.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -87,7 +87,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.19"
   },
   "license": "MIT",
   "author": "Akxan",

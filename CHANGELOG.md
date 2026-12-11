@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+- **Minimum Node.js is now 22.19** (was 22): `undici` moved to 8.x, which requires it. The Docker image and CI already run Node 26; only self-hosted installs on Node 22.0–22.18 need to upgrade. The SSRF guard (DNS-rebinding check in the socket lookup) was re-verified on undici 8.
+- Dependencies: `googleapis` 191, `sharp` 0.35.6, `image-size` 2.3.0.
+
 ## [0.15.0] - 2026-12-11
 
 ### Added
