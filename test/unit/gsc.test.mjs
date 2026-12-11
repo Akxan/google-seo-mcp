@@ -127,3 +127,44 @@ test("summarizeBranded splits branded and non-branded rows and explains an uncla
   assert.equal(summarizeBranded([rows[0]], 504).branded.clicks, 0);
   assert.deepEqual(summarizeBranded(new Error("x"), 1), { error: "x" });
 });
+
+test("parseRankingIncidents reads the Search Status feed: ranking only, preannounced updates are not rolling out", async () => {
+  const { parseRankingIncidents } = await import("../../dist/tools/gsc.js");
+  // Shapes copied from status.search.google.com/incidents.json (December 2026).
+  const feed = [
+    { service_name: "Ranking", external_desc: "December 2026 core update", begin: "2026-11-24T15:02:00+00:00", end: null, uri: "incidents/AXrq",
+      updates: [{ when: "2026-11-24T15:03:11+00:00", text: "Preannounced the December 2026 core update, which focuses on..." }] },
+    { service_name: "Ranking", external_desc: "November 2026 core update", begin: "2026-11-10T18:06:00+00:00", end: "2026-11-24T14:03:00+00:00", uri: "incidents/WLxc",
+      updates: [{ when: "2026-11-24T14:03:26+00:00", text: "The rollout was complete as of November 24, 2026." }, { when: "2026-11-10T18:07:10+00:00", text: "Released the November 2026 core update" }] },
+    { service_name: "Serving", external_desc: "Serving issue", begin: "2026-02-25T03:55:00+00:00", end: "2026-02-25T04:10:00+00:00" },
+    { service_name: "Ranking", external_desc: "Later core update", begin: "2026-12-01T10:00:00+00:00", end: null,
+      updates: [{ when: "2026-12-01T10:00:00+00:00", text: "Preannounced the update" }, { when: "2026-12-15T09:00:00+00:00", text: "Released the update. The rollout may take up to 2 weeks." }] },
+  ];
+  const u = parseRankingIncidents(feed);
+  assert.deepEqual(u.map((x) => [x.name, x.start, x.end, x.status]), [
+    ["Later core update", "2026-12-15", null, "rolling out"],
+    ["December 2026 core update", "2026-11-24", null, "announced"],
+    ["November 2026 core update", "2026-11-10", "2026-11-24", "complete"],
+  ]);
+  assert.equal(u[2].url, "https://status.search.google.com/incidents/WLxc");
+  assert.deepEqual(parseRankingIncidents({ not: "an array" }), []);
+});
+
+test("matchUpdates finds updates overlapping either period and stays silent when nothing applies", async () => {
+  const { matchUpdates } = await import("../../dist/tools/gsc.js");
+  const all = [
+    { name: "Dec core", start: "2026-11-24", end: null, status: "announced" },
+    { name: "Nov core", start: "2026-11-10", end: "2026-11-24", status: "complete" },
+    { name: "Sep spam", start: "2026-09-24", end: "2026-10-08", status: "complete" },
+    { name: "Dec 2025 core", start: "2025-12-11", end: "2025-12-29", status: "complete" },
+  ];
+  const m = matchUpdates(all, { current: { start: "2026-11-13", end: "2026-12-10" }, previous: { start: "2026-10-16", end: "2026-11-12" } }, "2026-12-11");
+  assert.deepEqual(m.updates.map((x) => [x.name, x.overlaps]), [["Nov core", ["current", "previous"]]]);
+  assert.deepEqual(m.announced, ["Dec core"]);
+  assert.equal(m.note, undefined);
+  const old = matchUpdates(all.slice(1), { current: { start: "2025-06-01", end: "2025-06-30" } }, "2026-12-11");
+  assert.match(old.note, /since 2025-12-11/);
+  assert.equal(matchUpdates(all.slice(1), { current: { start: "2026-07-01", end: "2026-07-31" } }, "2026-12-11"), undefined);
+  const rolling = matchUpdates([{ name: "Live", start: "2026-12-05", end: null, status: "rolling out" }], { current: { start: "2026-12-08", end: "2026-12-10" } }, "2026-12-11");
+  assert.equal(rolling.updates[0].name, "Live", "an update without an end runs until today");
+});

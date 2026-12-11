@@ -161,6 +161,69 @@ export async function query(params: {
   return mapRows(res.data.rows, params.dimensions);
 }
 
+// ---------- Google ranking updates (Search Status Dashboard) ----------
+
+const STATUS_FEED = "https://status.search.google.com/incidents.json";
+const PREANNOUNCED = /preannounc|scheduled to (?:be )?releas|will (?:start|begin) (?:rolling|to roll)/i;
+export type RankingUpdate = { name: string; start: string; end: string | null; status: "complete" | "rolling out" | "announced"; url?: string };
+type StatusIncident = { service_name?: unknown; external_desc?: unknown; begin?: unknown; end?: unknown; uri?: unknown; updates?: { when?: unknown; text?: unknown }[] };
+
+/**
+ * Ranking incidents (core, spam, Discover updates) from the Search Status Dashboard feed, newest first. A preannounced update
+ * has no end and only announcement text: it is "announced", not rolling out, and its start is the first non-announcement
+ * update, not the announcement date. The feed keeps roughly the last year. Pure: exported for tests.
+ */
+export function parseRankingIncidents(json: unknown): RankingUpdate[] {
+  if (!Array.isArray(json)) return [];
+  const out: RankingUpdate[] = [];
+  for (const i of json as StatusIncident[]) {
+    if (i?.service_name !== "Ranking" || typeof i.begin !== "string" || typeof i.external_desc !== "string") continue;
+    const updates = (i.updates ?? []).filter((u) => typeof u.when === "string").sort((a, b) => String(a.when).localeCompare(String(b.when)));
+    const release = updates.find((u) => !PREANNOUNCED.test(String(u.text ?? "")));
+    const end = typeof i.end === "string" ? i.end.slice(0, 10) : null;
+    const status = end ? "complete" : release || !updates.length ? "rolling out" : "announced";
+    const start = (release && updates.some((u) => PREANNOUNCED.test(String(u.text ?? ""))) ? String(release.when) : i.begin).slice(0, 10);
+    out.push({ name: i.external_desc, start, end, status, url: typeof i.uri === "string" ? `https://status.search.google.com/${i.uri.replace(/^\//, "")}` : undefined });
+  }
+  return out.sort((a, b) => b.start.localeCompare(a.start));
+}
+
+type Period = { start: string; end: string };
+
+/** Updates that ran during any of the periods (keyed by period name), announced ones, and a coverage note. Pure: exported for tests. */
+export function matchUpdates(all: RankingUpdate[], periods: Record<string, Period>, today = new Date().toISOString().slice(0, 10)) {
+  const ran = all
+    .filter((u) => u.status !== "announced")
+    .map((u) => ({ ...u, overlaps: Object.entries(periods).filter(([, p]) => u.start <= p.end && (u.end ?? today) >= p.start).map(([k]) => k) }))
+    .filter((u) => u.overlaps.length);
+  const announced = all.filter((u) => u.status === "announced").map((u) => u.name);
+  const oldest = all.length ? all[all.length - 1].start : undefined;
+  const earliest = Object.values(periods).map((p) => p.start).sort()[0];
+  const note = oldest && earliest && earliest < oldest ? `Google's status feed only lists updates since ${oldest}.` : undefined;
+  if (!ran.length && !announced.length && !note) return undefined;
+  return { updates: ran, announced: announced.length ? announced : undefined, note };
+}
+
+let statusCache: { at: number; updates: RankingUpdate[] } | undefined;
+
+export async function fetchRankingUpdates(): Promise<RankingUpdate[]> {
+  if (statusCache && Date.now() - statusCache.at < 6 * 3600_000) return statusCache.updates;
+  const res = await fetchWithTimeout(STATUS_FEED, {}, 10_000, { maxBytes: 2 * 1024 * 1024 });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const updates = parseRankingIncidents(await res.json());
+  statusCache = { at: Date.now(), updates };
+  return updates;
+}
+
+/** Google core/spam updates that overlap the compared periods, for the comparison tools. Never throws: the feed is a hint, not the data. */
+export async function googleUpdatesFor(periods: Record<string, Period>) {
+  try {
+    return matchUpdates(await fetchRankingUpdates(), periods);
+  } catch (e) {
+    return { error: `Google Search Status Dashboard unavailable: ${(e as Error).message}` };
+  }
+}
+
 type Totals = { clicks: number; impressions: number };
 const share = (part: number, whole: number) => (whole ? round(part / whole, 3) : null);
 
@@ -249,7 +312,7 @@ export function registerSearchConsoleTools(server: McpServer) {
     {
       title: "Compare two periods in Search Console",
       description:
-        "Compare a current and a previous period by query, page, country, device, searchAppearance, brandedClassification or date; rows carry deltas, sorted by click change (winners and losers).",
+        "Compare a current and a previous period by query, page, country, device, searchAppearance, brandedClassification or date; rows carry deltas, sorted by click change (winners and losers), plus any Google core or spam update that ran during either period.",
       inputSchema: {
         siteUrl,
         dimension: z
@@ -270,9 +333,10 @@ export function registerSearchConsoleTools(server: McpServer) {
       },
     },
     tool(async (args) => {
-      const [current, previous] = await Promise.all([
+      const [current, previous, googleUpdates] = await Promise.all([
         query({ ...args, dimensions: [args.dimension], startDate: args.currentStart, endDate: args.currentEnd }),
         query({ ...args, dimensions: [args.dimension], startDate: args.previousStart, endDate: args.previousEnd }),
+        googleUpdatesFor({ current: { start: resolveDate(args.currentStart), end: resolveDate(args.currentEnd) }, previous: { start: resolveDate(args.previousStart), end: resolveDate(args.previousEnd) } }),
       ]);
       const byKey = new Map<string, { current?: Row; previous?: Row }>();
       for (const r of current) byKey.set(r.keys[args.dimension], { current: r });
@@ -307,6 +371,7 @@ export function registerSearchConsoleTools(server: McpServer) {
         losers: merged.filter((r) => r.clicksDelta < 0).reverse().slice(0, args.top),
         new: merged.filter((r) => r.clicksPrev === 0 && r.clicks > 0).length,
         lost: merged.filter((r) => r.clicks === 0 && r.clicksPrev > 0).length,
+        googleUpdates,
       };
     }),
   );
@@ -589,7 +654,7 @@ export function registerSearchConsoleTools(server: McpServer) {
     {
       title: "Site snapshot (one-call overview)",
       description:
-        "One call that answers 'how is the site doing': totals for the period and the previous period of equal length (clicks, impressions, CTR, position with deltas), the share coming from AI Overviews and AI Mode, branded vs non-branded split, top queries, top pages, device and country split, and the biggest winners/losers by page. Use this first when asked for an overview or a report.",
+        "One call that answers 'how is the site doing': totals for the period and the previous period of equal length (clicks, impressions, CTR, position with deltas), the share coming from AI Overviews and AI Mode, branded vs non-branded split, top queries, top pages, device and country split, and the biggest winners/losers by page, and Google core/spam updates that ran meanwhile. Use this first when asked for an overview or a report.",
       inputSchema: {
         siteUrl,
         days: z.number().int().min(7).max(180).default(28),
@@ -614,6 +679,7 @@ export function registerSearchConsoleTools(server: McpServer) {
       const soft = (p: Promise<Row[]>) => p.catch((e: Error) => e);
       // Started now, awaited after the main queries: errors are caught by soft(), so nothing rejects unobserved.
       const extras = Promise.all([
+        googleUpdatesFor({ current: { start, end }, previous: { start: prevStart, end: prevEnd } }),
         aiOk ? soft(query({ ...base, startDate: start, endDate: end, dimensions: [], rowLimit: 1, scope: "generativeAi" })) : null,
         aiOk ? soft(query({ ...base, startDate: prevStart, endDate: prevEnd, dimensions: [], rowLimit: 1, scope: "generativeAi" })) : null,
         brandOk ? soft(query({ ...base, startDate: start, endDate: end, dimensions: ["brandedClassification"], rowLimit: 5 })) : null,
@@ -628,7 +694,7 @@ export function registerSearchConsoleTools(server: McpServer) {
         query({ ...base, startDate: start, endDate: end, dimensions: ["country"], rowLimit: args.top }),
         query({ ...base, startDate: start, endDate: end, dimensions: ["date"], rowLimit: 200 }),
       ]);
-      const [aiCur, aiPrev, brand] = await extras;
+      const [googleUpdates, aiCur, aiPrev, brand] = await extras;
       const t = tot[0] ?? { clicks: 0, impressions: 0, ctr: null, position: null };
       const pv = prevTot[0] ?? { clicks: 0, impressions: 0, ctr: null, position: null };
       const pct = (c: number, p: number) => (p ? round(((c - p) / p) * 100, 1) : null);
@@ -651,6 +717,7 @@ export function registerSearchConsoleTools(server: McpServer) {
         losers: movers.filter((m) => m.delta < 0).reverse().slice(0, args.top),
         dailyClicks: daily.map((d) => ({ date: d.keys.date, clicks: d.clicks, impressions: d.impressions })),
         rankingPages: pages.length,
+        googleUpdates,
       };
     }),
   );

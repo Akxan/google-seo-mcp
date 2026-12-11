@@ -10,7 +10,7 @@
  * decides, compares or renders is a pure function below and covered by unit tests.
  */
 import { envValue } from "./env.js";
-import { query, type Row } from "./tools/gsc.js";
+import { query, googleUpdatesFor, type Row, type RankingUpdate } from "./tools/gsc.js";
 
 export interface Totals { clicks: number; impressions: number; ctr: number | null; position: number | null }
 export interface Mover { key: string; clicks: number; previousClicks: number; delta: number; impressions: number; position: number | null; previousPosition: number | null }
@@ -21,6 +21,8 @@ export interface Digest {
   pagesDown: Mover[]; pagesUp: Mover[];
   queriesDown: Mover[]; queriesUp: Mover[];
   lostQueries: Mover[]; newQueries: Mover[];
+  /** Google core/spam updates that ran during either window (Search Status Dashboard), when the feed answered. */
+  googleUpdates?: (RankingUpdate & { overlaps: string[] })[];
   attention: string[];
 }
 
@@ -91,6 +93,8 @@ export function attentionLines(d: Omit<Digest, "attention">): string[] {
   if (d.lostQueries.length) out.push(`${d.lostQueries.length} quer${d.lostQueries.length === 1 ? "y" : "ies"} that brought clicks last period brought none this one.`);
   if (d.pagesDown.length >= 3) out.push(`${d.pagesDown.length} pages lost clicks; the worst is ${d.pagesDown[0].key}.`);
   if (!out.length) out.push(previous.clicks || clicks ? "Nothing moved enough to report." : "No search traffic in either period.");
+  for (const u of d.googleUpdates ?? [])
+    out.push(`Google's ${u.name} ran ${u.start} → ${u.end ?? "ongoing"} (${u.overlaps.join(" and ")} window): ranking moves in that time may be the update, not the site.`);
   return out;
 }
 
@@ -100,8 +104,9 @@ export async function buildDigest(siteUrl: string, days = 7, endDate = "3daysAgo
   const p = periods(end, days);
   const fetch = (range: { start: string; end: string }, dimension: "page" | "query") =>
     query({ siteUrl, startDate: range.start, endDate: range.end, dimensions: [dimension], rowLimit });
-  const [curPages, prevPages, curQueries, prevQueries] = await Promise.all([
+  const [curPages, prevPages, curQueries, prevQueries, updates] = await Promise.all([
     fetch(p.current, "page"), fetch(p.previous, "page"), fetch(p.current, "query"), fetch(p.previous, "query"),
+    googleUpdatesFor({ current: p.current, previous: p.previous }),
   ]);
 
   const totals = totalsOf(curPages), previous = totalsOf(prevPages);
@@ -119,6 +124,7 @@ export async function buildDigest(siteUrl: string, days = 7, endDate = "3daysAgo
     pagesDown: pages.down.slice(0, 10), pagesUp: pages.up.slice(0, 5),
     queriesDown: queries.down.slice(0, 10), queriesUp: queries.up.slice(0, 5),
     lostQueries: queries.lost.slice(0, 10), newQueries: queries.fresh.slice(0, 5),
+    googleUpdates: updates && "updates" in updates && updates.updates.length ? updates.updates : undefined,
   };
   return { ...core, attention: attentionLines(core) };
 }

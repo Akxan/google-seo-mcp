@@ -18,7 +18,7 @@
 | `google_auth_status` | 检查当前使用的 Google 凭据是否有效（排障先跑这个） |
 | `gsc_list_sites` | 列出账号可访问的所有 Search Console 资源 |
 | `gsc_search_analytics` | 搜索表现报告：点击、展示、CTR、排名，可按 query/page/country/device/date 分组并过滤；`scope: generativeAi` 单看 AI 摘要与 AI 模式带来的点击展示，`brandedClassification` 分品牌词与非品牌词，`webMultimodal` 看智能镜头与圈选即搜 |
-| `gsc_compare_periods` | 两个时间段对比，按点击变化排序，直接看出涨跌页面/关键词；可按关键词、页面、国家、设备、搜索外观、品牌词分类或日期分组，支持 dataState、aggregationType 与 AI 摘要范围 |
+| `gsc_compare_periods` | 两个时间段对比，按点击变化排序，直接看出涨跌页面/关键词；可按关键词、页面、国家、设备、搜索外观、品牌词分类或日期分组，支持 dataState、aggregationType 与 AI 摘要范围；两段时间里谷歌跑过的核心更新、垃圾内容更新会一并标出（读谷歌官方状态页） |
 | `gsc_inspect_url` | URL 检查：索引状态、抓取时间、规范网址、robots、移动可用性 |
 | `gsc_list_sitemaps` | 列出已提交的站点地图及错误/警告；传 sitemapIndex 可列出索引文件里的子站点地图各自的错误数，定位问题出在哪个子文件 |
 | `gsc_submit_sitemap` | 提交或重新提交站点地图 |
@@ -61,9 +61,9 @@
 | `compare_pages` | 与竞品页面并排对比字数、标题结构、schema，并给出内容差距词 |
 | `social_preview_check` | OG 与 Twitter 卡片校验，含图片尺寸与比例 |
 | `keyword_suggest` | Google 联想词扩展，含问句前缀与字母扩展 |
-| `gsc_site_snapshot` | 一次调用给全貌：与上一周期对比的总量、AI 摘要与 AI 模式占比、品牌词与非品牌词、Top 关键词与页面、设备国家分布、涨跌页面、每日曲线；dataState=all 可看到截至昨天的新鲜数据 |
+| `gsc_site_snapshot` | 一次调用给全貌：与上一周期对比的总量、AI 摘要与 AI 模式占比、品牌词与非品牌词、期间的谷歌算法更新、Top 关键词与页面、设备国家分布、涨跌页面、每日曲线；dataState=all 可看到截至昨天的新鲜数据 |
 | `gsc_ctr_opportunities` | 已在首页但点击率低于基准的关键词与页面，估算改标题能多拿的点击 |
-| `seo_digest` | 定期体检：本期与上一周期比,总量、涨跌的页面与关键词、彻底不再带来点击的词,开头先用一句话说明发生了什么;服务端也能按周自动生成并开成 GitHub issue |
+| `seo_digest` | 定期体检：本期与上一周期比,总量、涨跌的页面与关键词、彻底不再带来点击的词,开头先用一句话说明发生了什么,赶上谷歌算法更新时一并点明;服务端也能按周自动生成并开成 GitHub issue |
 | `migration_check` | 迁移前安全网：把 Search Console 有流量的 URL 和旧站点地图逐个拿到新站测，分类 OK、重定向、跳首页、404 |
 | `cross_site_links` | 两个 Search Console 资源的关键词交叉比对，建议互链并检测是否已链接 |
 | `content_refresh_candidates` | 点击下滑且长期未更新的页面，附丢失的关键词 |

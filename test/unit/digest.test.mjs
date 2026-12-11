@@ -37,6 +37,9 @@ test("attentionLines says what happened before any table is read", () => {
   assert.match(attentionLines({ ...base, totals: totals(50, 50) })[0], /Nothing moved/);
   assert.match(attentionLines({ ...base, totals: totals(0, 0) })[0], /No search traffic/);
   assert.match(attentionLines({ ...base, totals: totals(50, 50), lostQueries: [{ key: "x" }] }).join(" "), /1 query that brought clicks/);
+  const withUpdate = attentionLines({ ...base, totals: totals(50, 50), googleUpdates: [{ name: "November 2026 core update", start: "2026-11-10", end: "2026-11-24", status: "complete", overlaps: ["current"] }] });
+  assert.match(withUpdate[0], /Nothing moved/, "an update alone does not hide the headline");
+  assert.match(withUpdate[1], /November 2026 core update ran 2026-11-10 → 2026-11-24 \(current window\)/);
 });
 
 test("renderDigest produces a readable report with the tables that have rows", () => {
