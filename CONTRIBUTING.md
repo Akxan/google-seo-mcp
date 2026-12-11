@@ -12,7 +12,7 @@ Thanks for helping improve **google-seo-mcp**, the SEO & GEO MCP server for Clau
 
 ## Development setup
 
-Requirements: Node.js 22 or newer, npm, and (for the WordPress helper tests) PHP.
+Requirements: Node.js 22.19 or newer, npm, and (for the WordPress helper tests) PHP.
 
 ```bash
 git clone https://github.com/Akxan/google-seo-mcp.git

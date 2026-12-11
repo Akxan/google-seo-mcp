@@ -87,7 +87,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.19"
   },
   "license": "MIT",
   "author": "Akxan",
