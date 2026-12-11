@@ -9,7 +9,7 @@ import * as cheerio from "cheerio";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { round, tool, heartbeat, resolveDate } from "../util.js";
 import { contentWords, countWords, firstWords, isQuestion, QUESTION_TERMS, splitSentences } from "../text.js";
-import { cacheInfo, collectSitemapUrls, fetchMaybeFresh, fetchWithTimeout, parseRobots, robotsAllows } from "./web.js";
+import { cacheInfo, collectSitemapUrls, fetchMaybeFresh, fetchWithTimeout, hiddenAiText, parseRobots, robotsAllows } from "./web.js";
 import { query as gscQuery } from "./gsc.js";
 
 /* ---------- shared helpers ---------- */
@@ -727,7 +727,10 @@ export function registerGeoTools(server: McpServer) {
       add("Structured data present", p.schemaTypes.length ? (p.schemaTypes.some((t) => /Article|BlogPosting|FAQPage|TouristTrip|Product|Event|LocalBusiness/.test(t)) ? 8 : 4) : 0, 8, `types: ${p.schemaTypes.join(", ") || "none"}`, "Add Article/BlogPosting (or the matching type) JSON-LD with headline, author, dates, image.");
       add("Depth and readability", (p.wordCount >= 600 ? 4 : p.wordCount >= 300 ? 2 : 0) + (p.avgParagraphWords > 0 && p.avgParagraphWords <= 90 ? 3 : 1), 7, `${p.wordCount} words, ${p.paragraphs} paragraphs, avg ${p.avgParagraphWords} words/paragraph`, "Aim for 600+ words with short paragraphs (under 90 words).");
       const score = checks.reduce((s, c) => s + c.points, 0);
-      return { url: a.url, score, grade: score >= 80 ? "A" : score >= 65 ? "B" : score >= 50 ? "C" : "D", h1: p.h1, checks, fixes: checks.filter((c) => c.fix).sort((x, y) => (y.max - y.points) - (x.max - x.points)).map((c) => c.fix), firstParagraph: p.firstParagraph.slice(0, 400), questionHeadings: p.questionHeadings, schemaTypes: p.schemaTypes, cache: cacheInfo(res.headers, a.fresh) };
+      // Not scored: a risk that can get the page demoted, so it leads the fixes instead of costing points.
+      const hiddenForAi = hiddenAiText($);
+      const riskFixes = hiddenForAi.length ? [`Remove the hidden text addressed to AI systems ("${hiddenForAi[0].slice(0, 80)}..."): Google treats it as hidden-text spam, including for AI Overviews and AI Mode (policy clarified 2026-05-15).`] : [];
+      return { url: a.url, score, grade: score >= 80 ? "A" : score >= 65 ? "B" : score >= 50 ? "C" : "D", h1: p.h1, risks: hiddenForAi.length ? { hiddenTextForAi: hiddenForAi } : undefined, checks, fixes: [...riskFixes, ...checks.filter((c) => c.fix).sort((x, y) => (y.max - y.points) - (x.max - x.points)).map((c) => c.fix)], firstParagraph: p.firstParagraph.slice(0, 400), questionHeadings: p.questionHeadings, schemaTypes: p.schemaTypes, cache: cacheInfo(res.headers, a.fresh) };
     }),
   );
 

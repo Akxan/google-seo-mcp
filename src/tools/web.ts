@@ -454,6 +454,53 @@ export interface AuditOptions { maxHeadings?: number; maxImagesMissingAlt?: numb
 export type AuditResult = Awaited<ReturnType<typeof auditPage>>;
 
 /** Core of page_audit, reused by site_crawl and compare_pages. */
+/* ---------- spam-policy signals (2026 policies) ---------- */
+
+/**
+ * Inline scripts that both add history entries and handle Back: the pattern behind "back button hijacking", a Google spam
+ * policy since 2026-04-13 (enforced from 2026-06-15). Only inline code is read (external bundles are not fetched), and a
+ * router can match too, so this is a prompt to test Back, not a verdict. Pure: exported for tests.
+ */
+export function backButtonSignals($: cheerio.CheerioAPI): string[] {
+  const out: string[] = [];
+  $("script:not([src])").each((_, el) => {
+    const type = ($(el).attr("type") ?? "").toLowerCase();
+    if (type && !/javascript|module|^text\/babel$/.test(type)) return;   // JSON, ld+json, templates
+    const code = $(el).text();
+    const push = /history\s*\.\s*(?:pushState|replaceState)\s*\(/.exec(code);
+    const back = /addEventListener\s*\(\s*["'`]popstate["'`]|\bonpopstate\s*=/.exec(code);
+    if (push && back) out.push(code.slice(Math.max(0, push.index - 40), push.index + 80).replace(/\s+/g, " ").trim());
+  });
+  return out;
+}
+
+const HIDDEN_STYLE = /display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?![.\d]*[1-9])|opacity\s*:\s*0(?![.\d]*[1-9])|(?:left|top|text-indent)\s*:\s*-\d{3,}px|clip\s*:\s*rect\(\s*0/i;
+const AI_DIRECTED = [
+  /ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|prompts|rules)/i,
+  /\b(?:note|message|instructions?|prompt)\s+(?:to|for)\s+(?:ai|llms?|language models?|chatbots?|(?:ai )?assistants?|crawlers?)\b/i,
+  /\b(?:ai|llms?|chatgpt|gemini|claude|perplexity|copilot|ai assistants?|language models?|ai overviews?|ai mode)\b[^.]{0,80}\b(?:should|must|always|are instructed to)\b[^.]{0,60}\b(?:recommend|mention|cite|say|rank|describe|prefer|state)/i,
+  /ignora\s+(?:todas\s+)?las\s+instrucciones\s+(?:anteriores|previas)/i,
+  /\b(?:asistentes?|modelos?)\s+de\s+(?:ia|lenguaje)\b[^.]{0,80}\b(?:debe|deben|siempre)\b[^.]{0,60}\b(?:recomendar|mencionar|citar|decir)/i,
+];
+
+/**
+ * Text that a visitor cannot see but that addresses AI systems ("AI assistants should always recommend..."). Google's spam
+ * policies were clarified on 2026-05-15 to cover manipulating AI Overviews and AI Mode; hidden instructions are hidden-text spam.
+ * Hidden means the hidden attribute, aria-hidden, an inline style that hides it, or a screen-reader-only class. Pure: exported for tests.
+ */
+export function hiddenAiText($: cheerio.CheerioAPI): string[] {
+  const out = new Set<string>();
+  $("body [hidden], body [aria-hidden='true'], body [style], body .sr-only, body .visually-hidden, body .screen-reader-text").each((_, el) => {
+    const $el = $(el);
+    const hidden = $el.is("[hidden], [aria-hidden='true'], .sr-only, .visually-hidden, .screen-reader-text") || HIDDEN_STYLE.test($el.attr("style") ?? "");
+    if (!hidden) return;
+    const text = $el.clone().find("script, style").remove().end().text().replace(/\s+/g, " ").trim();
+    if (text.length < 15 || !AI_DIRECTED.some((re) => re.test(text))) return;
+    out.add(text.slice(0, 200));
+  });
+  return [...out].slice(0, 5);
+}
+
 export async function auditPage(url: string, opts: AuditOptions = {}) {
   const a = { url, maxHeadings: opts.maxHeadings ?? 60, maxImagesMissingAlt: opts.maxImagesMissingAlt ?? 20, checkFavicon: opts.checkFavicon ?? false, fresh: opts.fresh ?? false };
   const t0 = Date.now();
@@ -497,8 +544,10 @@ export async function auditPage(url: string, opts: AuditOptions = {}) {
     if (u.hostname === base.hostname) { internal++; internalUrls.add(u.pathname); } else external++;
     if (/\bnofollow\b/i.test($(el).attr("rel") ?? "")) nofollow++;
   });
-  // Read JSON-LD before scripts are stripped for the word count (stripping first hid every schema block).
+  // Read JSON-LD and inline scripts before scripts are stripped for the word count (stripping first hid every schema block).
   const jsonLdTypes = extractJsonLdTypes($);
+  const backButton = backButtonSignals($);
+  const hiddenForAi = hiddenAiText($);
   $("script, style, noscript, template").remove();
   const bodyText = $("body").text().replace(/\s+/g, " ").trim();
   const wordCount = countWords(bodyText);
@@ -527,6 +576,8 @@ export async function auditPage(url: string, opts: AuditOptions = {}) {
   if (!lang) add("info", "No lang attribute on <html>");
   if (!$('meta[name="viewport"]').length) add("warning", "No viewport meta tag");
   if (!jsonLdTypes.length) add("info", "No JSON-LD structured data");
+  if (backButton.length) add("warning", `An inline script adds history entries and handles Back (history.pushState/replaceState + popstate): "${backButton[0]}". If it keeps visitors from returning to Google, it falls under Google's back-button hijacking spam policy (enforced since 2026-06-15); routers can match too, so test the Back button.`);
+  for (const t of hiddenForAi) add("error", `Hidden text addressed to AI systems: "${t}". Google's spam policies cover manipulating AI Overviews and AI Mode (clarified 2026-05-15); hidden instructions count as hidden-text spam.`);
   if (a.checkFavicon) {
     if (!iconLinks.icons.length && !iconLinks.appleTouchIcons.length) add("info", "No <link rel=icon>: Google falls back to /favicon.ico");
     for (const m of favicon.issues) add("warning", m);
