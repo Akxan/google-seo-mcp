@@ -118,7 +118,8 @@ export function hasUpdatedLabel(text: string): boolean { return UPDATED_LABEL.te
 
 /* ---------- AI crawler list ---------- */
 
-interface Bot { name: string; robotsToken: string; ua?: string; owner: string; purpose: string }
+/** ignoresRobots: user-triggered fetchers that Google documents as not following robots.txt; only a server/WAF block stops them. */
+interface Bot { name: string; robotsToken: string; ua?: string; owner: string; purpose: string; ignoresRobots?: boolean }
 const BOTS: Bot[] = [
   { name: "GPTBot", robotsToken: "gptbot", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.2; +https://openai.com/gptbot", owner: "OpenAI", purpose: "training" },
   { name: "OAI-SearchBot", robotsToken: "oai-searchbot", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot", owner: "OpenAI", purpose: "ChatGPT search index" },
@@ -129,6 +130,10 @@ const BOTS: Bot[] = [
   { name: "PerplexityBot", robotsToken: "perplexitybot", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)", owner: "Perplexity", purpose: "search index" },
   { name: "Perplexity-User", robotsToken: "perplexity-user", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)", owner: "Perplexity", purpose: "live fetch on user request" },
   { name: "Google-Extended", robotsToken: "google-extended", owner: "Google", purpose: "Gemini training (robots-only token; AI Overviews use Googlebot)" },
+  { name: "Google-Agent", robotsToken: "google-agent", ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko; compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent) Chrome/143.0.0.0 Safari/537.36", owner: "Google", purpose: "AI agents acting for a user (browse, fill forms, book)", ignoresRobots: true },
+  { name: "Google-GeminiNotebook", robotsToken: "google-gemininotebook", ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko; compatible; Google-GeminiNotebook; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-gemininotebook) Chrome/143.0.0.0 Safari/537.36", owner: "Google", purpose: "fetches a URL a user adds as a NotebookLM/Gemini source", ignoresRobots: true },
+  { name: "GoogleOther", robotsToken: "googleother", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GoogleOther) Chrome/143.0.0.0 Safari/537.36", owner: "Google", purpose: "research and product crawls outside Search" },
+  { name: "Google-CloudVertexBot", robotsToken: "google-cloudvertexbot", owner: "Google", purpose: "Vertex AI agents crawling a site at its owner's request (robots-only here)" },
   { name: "Googlebot", robotsToken: "googlebot", ua: "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", owner: "Google", purpose: "Search + AI Overviews" },
   { name: "Bingbot", robotsToken: "bingbot", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/116.0.1938.76 Safari/537.36", owner: "Microsoft", purpose: "Bing + Copilot + ChatGPT search" },
   { name: "Applebot", robotsToken: "applebot", ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)", owner: "Apple", purpose: "Siri/Spotlight" },
@@ -487,7 +492,7 @@ export function registerGeoTools(server: McpServer) {
     {
       title: "AI crawler access check",
       description:
-        "Check whether AI and search crawlers (GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-SearchBot, PerplexityBot, Google-Extended, Googlebot, Bingbot, Applebot, Amazonbot, Meta, CCBot, Bytespider...) can reach a page: robots.txt rules for the site root and for the URL, plus a live request with each bot's User-Agent to detect UA-based blocks (e.g. Cloudflare 'block AI bots', WAF rules). Being blocked from OAI-SearchBot, PerplexityBot or Claude-SearchBot means the site cannot be cited by those assistants.",
+        "Check whether AI and search crawlers (GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-SearchBot, PerplexityBot, Google-Extended, Google-Agent, Googlebot, Bingbot, Applebot, Amazonbot, Meta, CCBot, Bytespider...) can reach a page: robots.txt rules for the site root and for the URL, plus a live request with each bot's User-Agent to detect UA-based blocks (e.g. Cloudflare 'block AI bots', WAF rules). Being blocked from OAI-SearchBot, PerplexityBot or Claude-SearchBot means the site cannot be cited by those assistants.",
       inputSchema: {
         url: z.string().url().describe("A representative page, e.g. the homepage or an important article."),
         liveFetch: z.boolean().default(true).describe("Also request the page with each bot UA (one request per bot)."),
@@ -501,8 +506,9 @@ export function registerGeoTools(server: McpServer) {
       const robotsText = robotsRes.ok ? await robotsRes.text() : "";
       const parsed = parseRobots(robotsText);
       const rows = await mapLimit(BOTS, 4, async (bot) => {
-        const root = robotsAllows(parsed, `${origin}/`, bot.robotsToken);
-        const page = robotsAllows(parsed, a.url, bot.robotsToken);
+        // Fetchers that ignore robots.txt are reported as null there: a Disallow does not stop them, so it must not read as "blocked".
+        const root = bot.ignoresRobots ? null : robotsAllows(parsed, `${origin}/`, bot.robotsToken);
+        const page = bot.ignoresRobots ? null : robotsAllows(parsed, a.url, bot.robotsToken);
         let live: { status: number; server?: string | null; blocked: boolean } | null = null;
         if (a.liveFetch && bot.ua) {
           try {
@@ -510,12 +516,17 @@ export function registerGeoTools(server: McpServer) {
             live = { status: r.status, server: r.headers.get("server"), blocked: r.status === 403 || r.status === 401 || r.status === 429 || r.status === 503 };
           } catch (e) { live = { status: 0, blocked: true, server: (e as Error).message }; }
         }
-        return { bot: bot.name, owner: bot.owner, purpose: bot.purpose, robotsAllowsRoot: root.allowed, robotsAllowsPage: page.allowed, robotsRule: page.matchedRule?.path ?? null, robotsGroup: page.group, live };
+        return { bot: bot.name, owner: bot.owner, purpose: bot.purpose, robotsAllowsRoot: root?.allowed ?? null, robotsAllowsPage: page?.allowed ?? null, robotsRule: page?.matchedRule?.path ?? null, robotsGroup: page?.group ?? null, ignoresRobots: bot.ignoresRobots || undefined, live };
       });
-      const blockedBy = { robots: rows.filter((r) => !r.robotsAllowsPage).map((r) => r.bot), live: rows.filter((r) => r.live?.blocked).map((r) => r.bot) };
+      const blockedBy = { robots: rows.filter((r) => r.robotsAllowsPage === false).map((r) => r.bot), live: rows.filter((r) => r.live?.blocked).map((r) => r.bot) };
       const citationBots = ["OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "PerplexityBot", "Perplexity-User", "Googlebot", "Bingbot"];
       const citationBlocked = citationBots.filter((b) => blockedBy.robots.includes(b) || blockedBy.live.includes(b));
-      return { url: a.url, robotsTxtFound: robotsRes.ok, robotsGroups: parsed.groups.map((g) => g.agents.join(",")), results: rows, blockedBy, citationBlocked, verdict: citationBlocked.length ? `Blocked for citation-relevant bots: ${citationBlocked.join(", ")}` : "All citation-relevant bots can access the page" };
+      const agentBlocked = blockedBy.live.includes("Google-Agent");
+      // The live probe sends the bot's user agent from this server's IP. Hosts that verify crawler IPs (Googlebot and Bingbot publish
+      // theirs) refuse exactly that while letting the real crawler in, so a refusal here is not proof the real bot is blocked.
+      const ipVerified = blockedBy.live.filter((b) => b === "Googlebot" || b === "Bingbot");
+      const liveNote = ipVerified.length ? `${ipVerified.join(" and ")} refused a request that carried only their user agent: many hosts and firewalls do this to fake crawlers while admitting the real ones by IP. Confirm with gsc_inspect_url (crawl allowed, last crawl) or the host's bot settings before treating it as a block.` : undefined;
+      return { url: a.url, robotsTxtFound: robotsRes.ok, robotsGroups: parsed.groups.map((g) => g.agents.join(",")), results: rows, blockedBy, citationBlocked, liveNote, verdict: (citationBlocked.length ? `Blocked for citation-relevant bots: ${citationBlocked.join(", ")}` : "All citation-relevant bots can access the page") + (agentBlocked ? ". Google-Agent (AI agents browsing or booking for a user) is refused by the server or firewall; robots.txt cannot allow it, only the firewall rule can." : "") };
       } finally { stop(); }
     }),
   );

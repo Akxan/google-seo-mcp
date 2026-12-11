@@ -44,7 +44,7 @@
 | `sitemap_check` | 拉取站点地图（支持索引与 gz），抽样或全量检查状态码 |
 | `robots_check` | 解析 robots.txt，判断 URL 对指定 UA 是否可抓取 |
 | `canonical_host_check` | 检查 http/https、带不带 www、结尾斜杠等写法是否都 301 到同一个地址，避免站点被当成两个 |
-| `ai_crawler_access` | 检查 GPTBot、OAI-SearchBot、ClaudeBot、PerplexityBot、Google-Extended 等 AI 爬虫的 robots 规则和真实 UA 请求是否被拦 |
+| `ai_crawler_access` | 检查 GPTBot、OAI-SearchBot、ClaudeBot、PerplexityBot、Google-Extended、Google-Agent（替用户上网办事的谷歌 AI 代理，不看 robots.txt，只有防火墙拦得住）等 AI 爬虫的 robots 规则和真实 UA 请求是否被拦 |
 | `llms_txt_check` / `llms_txt_generate` | 检查 /llms.txt 的存在与格式、链接是否有效；从站点地图生成草稿 |
 | `structured_data_audit` | 提取 JSON-LD，按类型校验必填/推荐字段，核对全站机构实体一致性；并检查实体站得住脚没有：每个 sameAs 档案是否还在（被机器人拒的算 blocked 不算失效）、schema 里的电话在页面上看不看得到、机构有没有一个 @id 供 publisher/author 引用 |
 | `geo_page_score` | 单页 GEO 评分：首段直接回答、问句标题、FAQ、列表表格、可引用数据、作者日期、外部引用、结构化数据 |
