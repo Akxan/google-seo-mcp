@@ -5,9 +5,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { GoogleAuth } from "google-auth-library";
 import { google, type gmail_v1 } from "googleapis";
 import { envValue } from "./env.js";
+import { authFromFile } from "./google.js";
 import { decodeBody } from "./net.js";
 
 export const GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"];
@@ -22,8 +22,7 @@ export function getGmail(): gmail_v1.Gmail {
   if (!fs.existsSync(file)) {
     throw new Error(`Gmail is not authorized: no credentials at ${file}. Run \`npm run auth -- --gmail --client-secret ./client_secret.json\` once (read-only scope, needs the Gmail API enabled on the Google Cloud project), then point GMAIL_CREDENTIALS at the file; on a server copy it into secrets/.`);
   }
-  const auth = new GoogleAuth({ keyFile: file, scopes: GMAIL_SCOPES });
-  return (cached = google.gmail({ version: "v1", auth }));
+  return (cached = google.gmail({ version: "v1", auth: authFromFile(file, GMAIL_SCOPES) }));
 }
 
 export interface AttachmentRef { attachmentId: string; filename: string; mimeType: string; size: number }

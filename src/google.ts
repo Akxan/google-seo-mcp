@@ -3,7 +3,7 @@ import { envValue } from "./env.js";
 import os from "node:os";
 import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { GoogleAuth, OAuth2Client } from "google-auth-library";
+import { GoogleAuth, JWT, OAuth2Client, UserRefreshClient } from "google-auth-library";
 import { google } from "googleapis";
 
 // Read-only queries that Google sends as POST: safe to retry. Writes (creating a key event, a custom
@@ -46,22 +46,66 @@ export const DEFAULT_CREDENTIALS_PATH = path.join(
  * 3. ~/.config/google-seo-mcp/credentials.json - written by `npm run auth`
  * 4. Application Default Credentials (gcloud auth application-default login)
  */
-function resolveCredentialOptions(): { keyFile?: string; credentials?: object } {
+function resolveAuth(): GoogleAuth {
   const inline = envValue("GOOGLE_CREDENTIALS_JSON");
   if (inline) {
-    return { credentials: JSON.parse(inline) };
+    const json = JSON.parse(inline);
+    return authFromCredentials(json, SCOPES) ?? new GoogleAuth({ scopes: SCOPES, credentials: json });
   }
   const envPath = envValue("GOOGLE_APPLICATION_CREDENTIALS");
   if (envPath) {
     if (!fs.existsSync(envPath)) {
       throw new Error(`GOOGLE_APPLICATION_CREDENTIALS points to a missing file: ${envPath}`);
     }
-    return { keyFile: envPath };
+    return authFromFile(envPath, SCOPES);
   }
   if (fs.existsSync(DEFAULT_CREDENTIALS_PATH)) {
-    return { keyFile: DEFAULT_CREDENTIALS_PATH };
+    return authFromFile(DEFAULT_CREDENTIALS_PATH, SCOPES);
   }
-  return {};
+  return new GoogleAuth({ scopes: SCOPES });
+}
+
+/** The fields of the two credential files this server documents: a service account key and the authorized_user file `npm run auth` writes. */
+export interface CredentialJson {
+  type?: string;
+  client_email?: string;
+  private_key?: string;
+  private_key_id?: string;
+  client_id?: string;
+  client_secret?: string;
+  refresh_token?: string;
+  quota_project_id?: string;
+}
+
+/**
+ * GoogleAuth for a credentials JSON, built with the client constructor for its type. google-auth-library
+ * deprecates the `keyFile` and `credentials` options (a warning on every start) because they accept any
+ * credential type, including external_account configs that make the library fetch URLs named inside the
+ * file. Our two types get their constructors directly; any other type returns undefined and the caller
+ * keeps the old option for it, so workload identity and similar setups still work.
+ */
+export function authFromCredentials(json: CredentialJson, scopes: string[]): GoogleAuth | undefined {
+  const quotaProjectId = json.quota_project_id || undefined;
+  if (json.type === "service_account") {
+    if (!json.client_email || !json.private_key) throw new Error("The service account key is missing client_email or private_key: download a new JSON key from the Google Cloud console.");
+    return new GoogleAuth({ authClient: new JWT({ email: json.client_email, key: json.private_key, keyId: json.private_key_id, scopes, quotaProjectId }) });
+  }
+  if (json.type === "authorized_user") {
+    if (!json.client_id || !json.client_secret || !json.refresh_token) throw new Error("The authorized_user credentials are missing client_id, client_secret or refresh_token: run `npm run auth` again.");
+    return new GoogleAuth({ authClient: new UserRefreshClient({ clientId: json.client_id, clientSecret: json.client_secret, refreshToken: json.refresh_token, quotaProjectId }) });
+  }
+  return undefined;
+}
+
+/** authFromCredentials() for a JSON file; other credential types go through the old `keyFile` option. */
+export function authFromFile(file: string, scopes: string[]): GoogleAuth {
+  let json: CredentialJson;
+  try {
+    json = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    throw new Error(`Could not read Google credentials from ${file}: ${(e as Error).message}`);
+  }
+  return authFromCredentials(json, scopes) ?? new GoogleAuth({ scopes, keyFile: file });
 }
 
 let cachedAuth: GoogleAuth | undefined;
@@ -105,7 +149,7 @@ export function getAuth(): GoogleAuth {
   const scoped = requestAuth.getStore();
   if (scoped) return scoped.auth;
   if (!cachedAuth) {
-    cachedAuth = new GoogleAuth({ scopes: SCOPES, ...resolveCredentialOptions() });
+    cachedAuth = resolveAuth();
   }
   return cachedAuth;
 }

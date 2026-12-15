@@ -6,7 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 - **Minimum Node.js is now 22.19** (was 22): `undici` moved to 8.x, which requires it. The Docker image and CI already run Node 26; only self-hosted installs on Node 22.0–22.18 need to upgrade. The SSRF guard (DNS-rebinding check in the socket lookup) was re-verified on undici 8.
-- Dependencies: `googleapis` 191, `sharp` 0.35.6, `image-size` 2.3.0.
+- Dependencies: `googleapis` 191, `sharp` 0.35.6, `image-size` 2.3.0, `google-auth-library` 11.4.
+- **Google credentials are loaded without the deprecated `keyFile` / `credentials` options.** google-auth-library warned on every start that these options are deprecated (they accept any credential type, including external-account configs that make the library fetch URLs named inside the file). A service account key now goes straight into a `JWT` client and the `authorized_user` file from `npm run auth` into a `UserRefreshClient`, for Search Console, Analytics and Gmail alike; the warning is gone. Other credential types (workload identity federation and the like) still load the old way, so nothing that worked stops working.
 
 ### Fixed
 - **The `invalid_grant` error now says how to recover.** It used to suggest only `npm run auth`, which re-authorizes Search Console and Analytics but not Gmail. It now gives the Gmail command (`npm run auth -- --gmail`), says to copy the file to the server and restart, and explains the most common cause: while the OAuth consent screen is in Testing, Google expires refresh tokens after 7 days. Both READMEs note this next to the OAuth setup steps.
