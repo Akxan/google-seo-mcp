@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-15
+
 ### Added
 - **MCP protocol revision 2026-07-28.** The server moved from the v1 TypeScript SDK (`@modelcontextprotocol/sdk` 1.32, last released in October) to SDK v2 (`@modelcontextprotocol/server` 2.5 with `@modelcontextprotocol/node`). Clients on the new revision start with a `server/discover` probe; v1 answered it with "method not found" (a 400 in the access log on every claude.ai connection) and the client fell back to the old handshake. Both eras are now served by the same tools: 2026-07-28 over its per-request envelope, and the 2025 revisions (2025-11-25 back to 2024-11-05) through the `initialize` handshake, stateless as before. Over stdio, `serveStdio` does the same. Verified end to end over HTTP and stdio with a 2025 client, a client pinned to 2026-07-28 and an auto-negotiating one: identical tool catalogue, real Search Console calls, progress notifications during long tools, and the write-audit line still names the calling client.
 
@@ -304,7 +306,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.13.0...v0.14.0
