@@ -119,6 +119,8 @@
 
 ## 3. 本机使用
 
+需要 Node.js 22.19 或更高版本（依赖的 `undici` 8 要求这个版本）。
+
 ```bash
 npm install
 npm run build

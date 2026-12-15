@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-15
+
 ### Changed
 - **Minimum Node.js is now 22.19** (was 22): `undici` moved to 8.x, which requires it. The Docker image and CI already run Node 26; only self-hosted installs on Node 22.0–22.18 need to upgrade. The SSRF guard (DNS-rebinding check in the socket lookup) was re-verified on undici 8.
 - Dependencies: `googleapis` 191, `sharp` 0.35.6, `image-size` 2.3.0, `google-auth-library` 11.4.
@@ -293,8 +295,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.10.0...HEAD
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.12.0...v0.13.0
