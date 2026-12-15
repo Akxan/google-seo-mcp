@@ -2,7 +2,7 @@
  * Gmail attachment tools: find emailed files and commit them to a GitHub repo without touching the client machine.
  */
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { tool } from "../util.js";
 import { collectAttachments, collectBodyParts, decodeBodyPart, getGmail, header, htmlToText } from "../gmail.js";
 import { commitBlobs, imageOptionShape, renderImageOutputs } from "./github.js";

@@ -99,6 +99,7 @@ try {
   assert.equal(listed.status, 200);
   assert.match(listed.text, /gsc_search_analytics/);
   assert.match(listed.text, /gsc_submit_sitemap/, "mcp:full keeps the write tools");
+  assert.doesNotMatch(listed.text, /oauth_list_grants|oauth_revoke_grant/, "operator-only tools stay hidden from OAuth clients");
 
   // 8. The read-only checkbox on the approval page removes the write tools.
   const ro = await exchange(clientId, await approve(clientId, { readonly: "1" }));

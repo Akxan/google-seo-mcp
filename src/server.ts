@@ -1,5 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import fs from "node:fs";
 import path from "node:path";
 import { envValue } from "./env.js";
@@ -16,7 +15,7 @@ import { registerCrawlTools } from "./tools/crawl.js";
 import { registerAnalysisTools } from "./tools/analysis.js";
 import { registerGitHubTools } from "./tools/github.js";
 import { registerGmailTools } from "./tools/gmail.js";
-import { tool } from "./util.js";
+import { tool, type ToolExtra } from "./util.js";
 
 import { createRequire } from "node:module";
 const pkg = createRequire(import.meta.url)("../package.json") as { version: string };
@@ -164,13 +163,13 @@ export function createServer(overrides: ServerOptions = {}): McpServer {
     if (opts.readOnly && isWriteTool(n) && !opts.allowWrite?.some((p) => n.startsWith(p))) return undefined;
     if (opts.toolsets && !opts.toolsets.includes(toolsetOf(n)) && toolsetOf(n) !== "core") return undefined;
     if (opts.exclude?.includes(n)) return undefined;
-    const c = config as { annotations?: Record<string, unknown> };
+    const c = config as { annotations?: Record<string, unknown>; inputSchema?: unknown };
     // Write tools leave one audit line on stderr (tool, outcome, client, identifiers only; never content).
     const handler = isWriteTool(n)
-      ? async (args: unknown, extra: { requestInfo?: { headers?: Record<string, unknown> } }) => {
+      ? async (args: unknown, extra: ToolExtra) => {
           const t0 = Date.now();
           const res = await (cb as (a: unknown, e: unknown) => Promise<{ isError?: boolean }>)(args, extra);
-          const ua = extra?.requestInfo?.headers?.["user-agent"];
+          const ua = extra?.http?.req?.headers.get("user-agent");
           const who = currentRequest()?.label;
           const line = JSON.stringify({ audit: "write", at: new Date().toISOString(), tool: n, ok: !res?.isError, ms: Date.now() - t0, client: typeof ua === "string" ? ua.slice(0, 60) : "stdio", ...(who ? { who } : {}), args: auditSummary(args) });
           console.error(line);
@@ -180,7 +179,7 @@ export function createServer(overrides: ServerOptions = {}): McpServer {
           return res;
         }
       : cb;
-    return original(n, { ...c, annotations: { ...inferAnnotations(n), ...(c.annotations ?? {}) } }, handler);
+    return original(n, { ...c, inputSchema: c.inputSchema && compactSchema(asObjectSchema(c.inputSchema)), annotations: { ...inferAnnotations(n), ...(c.annotations ?? {}) } }, handler);
   };
 
   server.registerTool(
@@ -255,7 +254,6 @@ export function createServer(overrides: ServerOptions = {}): McpServer {
   // inferred. Only register one whose toolsets are actually enabled here, so a narrowed
   // instance never offers a workflow it cannot run.
   registerPrompts(server, (toolset) => !opts.toolsets || opts.toolsets.includes(toolset));
-  compactToolList(server);
   return server;
 }
 
@@ -277,13 +275,30 @@ export function compactJsonSchema(node: unknown, root = true): unknown {
   return out;
 }
 
-function compactToolList(server: McpServer): void {
-  // McpServer installs its tools/list handler when the first tool is registered; wrap that handler.
-  const handlers = (server.server as unknown as { _requestHandlers?: Map<string, (req: unknown, extra: unknown) => unknown> })._requestHandlers;
-  const original = handlers?.get("tools/list");
-  if (!original) return; // SDK internals changed: keep the uncompacted list rather than break tools/list
-  server.server.setRequestHandler(ListToolsRequestSchema, async (req, extra) => {
-    const res = (await original(req, extra)) as { tools: { inputSchema?: unknown }[] };
-    return { ...res, tools: res.tools.map((t) => ({ ...t, inputSchema: compactJsonSchema(t.inputSchema) })) } as never;
-  });
+/** The tool modules pass zod raw shapes (`{ site: z.string() }`); SDK v2 deprecates those in favour of z.object(). */
+export function asObjectSchema(schema: unknown): z.ZodType {
+  return schema instanceof z.ZodType ? schema : z.object(schema as z.ZodRawShape);
+}
+
+type StandardJson = { input: (o: unknown) => Record<string, unknown>; output: (o: unknown) => Record<string, unknown> };
+
+/**
+ * The same schema, but its JSON Schema (what tools/list sends) goes through compactJsonSchema(). SDK v2 reads
+ * a tool's JSON Schema through the Standard Schema interface (`~standard.jsonSchema`) and validates arguments
+ * through `~standard.validate`, so this wrapper changes the catalogue only: zod still parses every call,
+ * defaults included. Replaces v1's patching of the SDK's private tools/list handler.
+ */
+export function compactSchema(schema: z.ZodType): unknown {
+  const std = schema["~standard"] as unknown as { vendor: string; version: number; validate: unknown; jsonSchema: StandardJson };
+  return {
+    "~standard": {
+      vendor: std.vendor,
+      version: std.version,
+      validate: std.validate,
+      jsonSchema: {
+        input: (o: unknown) => compactJsonSchema(std.jsonSchema.input(o)),
+        output: (o: unknown) => compactJsonSchema(std.jsonSchema.output(o)),
+      },
+    },
+  };
 }

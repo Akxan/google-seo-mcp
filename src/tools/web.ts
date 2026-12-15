@@ -11,7 +11,7 @@ import { imageSize, disableTypes } from "image-size";
 // Same advisories as in crawl.ts (GHSA-w3rx-r6r6-pgpr / GHSA-5p2g-fcmc-qvqq): favicon bytes come from
 // whatever host is being audited, so the parsers that can loop forever on crafted input stay off.
 disableTypes(["icns", "jxl", "jxl-stream", "heif"]);
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { heartbeat, round, tool } from "../util.js";
 import { safeFetch } from "../net.js";
 import { countWords, displayWidth } from "../text.js";

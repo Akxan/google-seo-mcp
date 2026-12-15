@@ -1,4 +1,4 @@
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { envValue } from "./env.js";
 
 /** Upper bound for a tool result; larger payloads are trimmed so one call cannot flood the model's context. */
@@ -103,11 +103,13 @@ function withHint(text: string): string {
   return text;
 }
 
-/** Minimal view of the SDK's per-request extra info that handlers may use. */
+/** Minimal view of the SDK's per-request context (v2 `ServerContext`) that handlers may use. */
 export interface ToolExtra {
-  _meta?: { progressToken?: string | number };
-  sendNotification?: (n: { method: "notifications/progress"; params: { progressToken: string | number; progress: number; total?: number; message?: string } }) => Promise<void>;
-  signal?: AbortSignal;
+  mcpReq?: {
+    _meta?: { progressToken?: string | number };
+    notify?: (n: { method: "notifications/progress"; params: { progressToken: string | number; progress: number; total?: number; message?: string } }) => Promise<void>;
+  };
+  http?: { req?: { headers: { get(name: string): string | null } } };
 }
 
 /** Wrap a tool handler so that thrown errors become MCP error results. */
@@ -123,12 +125,13 @@ export function tool<A>(fn: (args: A, extra: ToolExtra) => Promise<unknown>): (a
 
 /** Send periodic progress notifications while a long task runs, if the client asked for progress. Returns a stop function. */
 export function heartbeat(extra: ToolExtra, message: string, everyMs = 8000): () => void {
-  const token = extra?._meta?.progressToken;
-  if (token === undefined || !extra.sendNotification) return () => {};
+  const token = extra?.mcpReq?._meta?.progressToken;
+  const notify = extra?.mcpReq?.notify;
+  if (token === undefined || !notify) return () => {};
   let n = 0;
   const timer = setInterval(() => {
     n++;
-    void extra.sendNotification!({ method: "notifications/progress", params: { progressToken: token, progress: n, message } }).catch(() => {});
+    void notify({ method: "notifications/progress", params: { progressToken: token, progress: n, message } }).catch(() => {});
   }, everyMs);
   return () => clearInterval(timer);
 }

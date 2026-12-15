@@ -1,6 +1,7 @@
 import http from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { createMcpHandler, type AuthInfo, type McpRequestContext } from "@modelcontextprotocol/server";
+import { toNodeHandler } from "@modelcontextprotocol/node";
 import { configuredOptions, createServer, SERVER_INFO, TOOLSETS, type ServerOptions } from "./server.js";
 import { envValue } from "./env.js";
 import { describeCredentialSource, runWithAuth } from "./google.js";
@@ -44,6 +45,17 @@ function authorized(req: http.IncomingMessage): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * The options a request was authorized for, as the http layer handed them to the SDK in `authInfo.extra`.
+ * Fails closed: without them the request errors instead of falling back to the operator's full toolset,
+ * which an OAuth client or hosted user must never get. Pure, for tests.
+ */
+export function requestOptions(ctx: Pick<McpRequestContext, "authInfo">): ServerOptions {
+  const options = ctx.authInfo?.extra?.options as ServerOptions | undefined;
+  if (!options) throw new Error("request reached the MCP handler without its authorized options");
+  return options;
+}
+
 function json(res: http.ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { "Content-Type": "application/json" });
   res.end(JSON.stringify(body));
@@ -63,6 +75,15 @@ export function startHttp() {
   if (!TOKEN && HOST !== "127.0.0.1" && HOST !== "localhost" && HOST !== "::1") {
     console.error("WARNING: MCP_AUTH_TOKEN is not set while binding to a non-loopback host. Anyone reaching this port can query your Google data.");
   }
+
+  // One handler for the process; it builds a fresh server from the factory for every request, so a crash
+  // in one request never affects others and nothing accumulates over days of uptime. It speaks both
+  // protocol eras: 2026-07-28 clients (server/discover, per-request envelope) and 2025 clients
+  // (initialize), the latter served statelessly as before.
+  const mcp = createMcpHandler((ctx) => createServer(requestOptions(ctx)), {
+    onerror: (err) => console.error("mcp request failed:", err.message),
+  });
+  const serveMcp = toNodeHandler(mcp, { onerror: (err) => console.error("request failed:", err) });
 
   const httpServer = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
@@ -98,12 +119,6 @@ export function startHttp() {
       json(res, 401, { error: "unauthorized" });
       return;
     }
-    if (req.method !== "POST") {
-      // Stateless mode: no standalone SSE stream and no session to delete.
-      json(res, 405, { error: "method not allowed" });
-      return;
-    }
-
     // A request may ask for fewer tools than this instance offers. 96 tool definitions cost
     // ~35k tokens in every conversation, and a client that only reads analytics has no use for
     // the WordPress and GitHub write tools. Narrowing only: it can never add a toolset the
@@ -121,18 +136,13 @@ export function startHttp() {
       return;
     }
 
-    // Stateless: a fresh server + transport per request, so a crash in one
-    // request never affects others and there is nothing to leak over days of uptime.
-    const server = createServer(options);
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    res.on("close", () => {
-      void transport.close();
-      void server.close();
-    });
+    // The SDK forwards `req.auth` to the factory as authInfo; the options ride in its `extra`. GET and
+    // DELETE (2025 session operations) are answered 405 by the SDK: there are no sessions to resume.
+    const auth: AuthInfo = { token: "", clientId: grant ? "oauth" : tenant ? "hosted" : "operator", scopes: [], extra: { options } };
+    (req as http.IncomingMessage & { auth?: AuthInfo }).auth = auth;
     try {
-      await server.connect(transport);
-      if (tenant) await runWithAuth(tenant.auth, () => transport.handleRequest(req, res));
-      else await transport.handleRequest(req, res);
+      if (tenant) await runWithAuth(tenant.auth, () => serveMcp(req, res));
+      else await serveMcp(req, res);
     } catch (err) {
       console.error("request failed:", err);
       if (!res.headersSent) json(res, 500, { error: "internal error" });
@@ -146,6 +156,7 @@ export function startHttp() {
 
   const shutdown = () => {
     console.error("shutting down");
+    void mcp.close();
     httpServer.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();
   };

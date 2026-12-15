@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toolsetOf, isWriteTool, inferAnnotations } from "../../dist/server.js";
-import { narrowOptions } from "../../dist/http.js";
+import { z } from "zod";
+import { toolsetOf, isWriteTool, inferAnnotations, compactSchema, asObjectSchema } from "../../dist/server.js";
+import { narrowOptions, requestOptions } from "../../dist/http.js";
 import { registerPrompts, PROMPT_NAMES } from "../../dist/prompts.js";
 import { shq } from "../../dist/tools/wp.js";
 
@@ -58,7 +59,7 @@ test("narrowOptions only ever removes access", () => {
 });
 
 test("prompts are only offered when their toolsets are enabled", async () => {
-  const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
+  const { McpServer } = await import("@modelcontextprotocol/server");
   const make = (enabled) => {
     const s = new McpServer({ name: "t", version: "0" });
     return registerPrompts(s, (ts) => enabled === null || enabled.includes(ts));
@@ -73,7 +74,7 @@ test("prompts are only offered when their toolsets are enabled", async () => {
 });
 
 test("every prompt body names only tools that exist", async () => {
-  const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
+  const { McpServer } = await import("@modelcontextprotocol/server");
   const names = JSON.parse(await (await import("node:fs/promises")).readFile(new URL("../tools.snap.json", import.meta.url), "utf8"));
   const captured = [];
   const s = new McpServer({ name: "t", version: "0" });
@@ -94,13 +95,13 @@ test("every prompt body names only tools that exist", async () => {
 test("a prompt never fails just because the client did not ask for its arguments", async () => {
   // Claude Code's VS Code extension does not surface MCP prompts at all, and the CLI lists them
   // without eliciting arguments, so an empty call is a real path, not a theoretical one.
-  const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
+  const { McpServer } = await import("@modelcontextprotocol/server");
   const captured = [];
   const s = new McpServer({ name: "t", version: "0" });
   s.registerPrompt = (name, cfg, cb) => { captured.push([name, cfg, cb]); return {}; };
   registerPrompts(s, () => true);
   for (const [name, cfg, cb] of captured) {
-    for (const [arg, schema] of Object.entries(cfg.argsSchema ?? {})) {
+    for (const [arg, schema] of Object.entries(cfg.argsSchema?.shape ?? {})) {
       assert.ok(schema.safeParse(undefined).success, `${name}.${arg} must be optional`);
     }
     const text = cb({}).messages[0].content.text;
@@ -136,4 +137,26 @@ test("keepRecentAuditLines never drops a line it cannot date", async () => {
   assert.equal(keepRecentAuditLines("\n\n", now), "", "blank lines are not kept");
   const old = JSON.stringify({ at: "2020-01-01T00:00:00Z" }) + "\n";
   assert.equal(keepRecentAuditLines(old, now), "", "everything expired leaves an empty file, not a stray newline");
+});
+
+test("requestOptions hands the factory the options a request was authorized for, and fails closed without them", () => {
+  const opts = { readOnly: true, toolsets: ["gsc"], exclude: ["oauth_list_grants"] };
+  assert.deepEqual(requestOptions({ authInfo: { token: "", clientId: "oauth", scopes: [], extra: { options: opts } } }), opts);
+  // Never fall back to the operator's full toolset: an OAuth client or hosted user would get write tools.
+  assert.throws(() => requestOptions({}), /authorized options/);
+  assert.throws(() => requestOptions({ authInfo: { token: "", clientId: "oauth", scopes: [] } }), /authorized options/);
+});
+
+test("compactSchema trims the advertised JSON Schema but keeps zod's validation and defaults", async () => {
+  const s = compactSchema(asObjectSchema({ n: z.number().int().min(0).describe("count"), flag: z.boolean().default(false) }));
+  const json = s["~standard"].jsonSchema.input({ target: "draft-2020-12" });
+  assert.equal(json.$schema, undefined, "no $schema URL on every tool");
+  assert.equal(json.properties.n.minimum, 0, "explicit bounds stay");
+  assert.equal(json.properties.n.maximum, undefined, "zod's implicit 2^53-1 bound goes");
+  assert.equal(json.properties.n.description, "count");
+  assert.deepEqual((await s["~standard"].validate({ n: 3 })).value, { n: 3, flag: false }, "defaults are still applied");
+  assert.ok((await s["~standard"].validate({ n: -1 })).issues?.length, "invalid arguments are still rejected");
+  // A schema that is already a zod object is used as is, not wrapped twice.
+  const obj = z.object({ a: z.string() });
+  assert.equal(asObjectSchema(obj), obj);
 });

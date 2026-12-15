@@ -9,7 +9,7 @@
  * SEO_MCP_TOOLSETS never offers a workflow whose tools are not registered.
  */
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 
 /** MCP prompt arguments are always strings on the wire, so every schema here is a z.string(). */
 type PromptArgs = Record<string, z.ZodString | z.ZodOptional<z.ZodString>>;
@@ -132,7 +132,7 @@ export function registerPrompts(server: McpServer, enabled: (toolset: string) =>
   let n = 0;
   for (const p of PROMPTS) {
     if (!p.needs.every(enabled)) continue;
-    server.registerPrompt(p.name, { title: p.title, description: p.description, argsSchema: p.argsSchema }, (args) => ({
+    server.registerPrompt(p.name, { title: p.title, description: p.description, argsSchema: z.object(p.argsSchema) }, (args) => ({
       messages: [{ role: "user" as const, content: { type: "text" as const, text: p.body((args ?? {}) as Record<string, string | undefined>) } }],
     }));
     n++;

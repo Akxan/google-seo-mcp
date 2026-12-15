@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { analyticsdata_v1beta } from "googleapis";
 import { analyticsAdmin, analyticsData, getAuth } from "../google.js";
 import { google } from "googleapis";

@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { envValue } from "../env.js";
 import * as cheerio from "cheerio";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { round, tool, heartbeat, resolveDate } from "../util.js";
 import { contentWords, countWords, firstWords, isQuestion, QUESTION_TERMS, splitSentences } from "../text.js";
 import { cacheInfo, collectSitemapUrls, fetchMaybeFresh, fetchWithTimeout, hiddenAiText, parseRobots, robotsAllows } from "./web.js";

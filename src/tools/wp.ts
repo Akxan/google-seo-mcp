@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { heartbeat, tool } from "../util.js";
 import { imageOptionShape, renderImageOutputs, type ImageOptions } from "./github.js";
 import { fetchWithTimeout } from "./web.js";

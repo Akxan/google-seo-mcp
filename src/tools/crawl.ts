@@ -8,7 +8,7 @@ import { imageSize, disableTypes } from "image-size";
 // GHSA-w3rx-r6r6-pgpr / GHSA-5p2g-fcmc-qvqq: the ICNS, JXL and HEIF parsers can loop forever on crafted input.
 // og:image bytes come from third-party hosts, so those parsers stay off until a fixed release exists.
 disableTypes(["icns", "jxl", "jxl-stream", "heif"]);
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { heartbeat, round, tool } from "../util.js";
 import { contentWords, isQuestion } from "../text.js";
 import { auditPage, collectSitemapUrls, fetchWithTimeout, parseLinkHeader, parseRobots, robotsAllows } from "./web.js";

@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- **MCP protocol revision 2026-07-28.** The server moved from the v1 TypeScript SDK (`@modelcontextprotocol/sdk` 1.32, last released in October) to SDK v2 (`@modelcontextprotocol/server` 2.5 with `@modelcontextprotocol/node`). Clients on the new revision start with a `server/discover` probe; v1 answered it with "method not found" (a 400 in the access log on every claude.ai connection) and the client fell back to the old handshake. Both eras are now served by the same tools: 2026-07-28 over its per-request envelope, and the 2025 revisions (2025-11-25 back to 2024-11-05) through the `initialize` handshake, stateless as before. Over stdio, `serveStdio` does the same. Verified end to end over HTTP and stdio with a 2025 client, a client pinned to 2026-07-28 and an auto-negotiating one: identical tool catalogue, real Search Console calls, progress notifications during long tools, and the write-audit line still names the calling client.
+
+### Changed
+- **About 1k fewer tokens per conversation.** v1 stamped `execution: {"taskSupport":"forbidden"}` on every tool for its experimental tasks feature, which v2 dropped. Tool names, descriptions, input schemas, annotations, prompts and server instructions are otherwise byte-for-byte unchanged (compared tool by tool before and after).
+- **59 fewer packages in production.** The v1 SDK pulled in Express, CORS, body-parser, Ajv and their dependencies; v2 adds five packages in their place.
+- The HTTP layer hands each request's authorized options (toolset narrowing, read-only, tools hidden from OAuth clients and hosted users) to the server factory through the request's auth info, and fails closed: a request that arrives without them errors instead of getting the operator's full toolset. A new test runs overlapping requests from different users over both protocol eras through the shared handler and checks that each sees only its own credentials scope and options.
+- The `$schema` and implicit integer bounds are now trimmed from tool schemas through the Standard Schema interface SDK v2 reads, instead of by patching the SDK's private `tools/list` handler.
+
 ## [0.15.1] - 2026-12-15
 
 ### Changed
