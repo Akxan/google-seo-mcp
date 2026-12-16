@@ -207,7 +207,8 @@ type UrlRow = { url: string; error: string } | { url: string; state: BingUrlStat
 /**
  * Bing rations GetUrlInfo per API key, in two layers (measured 2026-12). Ten calls are answered,
  * then ErrorCode 5 until a minute after the first of them. And after a few dozen lookups in a short
- * time it refuses for many minutes on end, whichever site or machine asks. The short back-off in
+ * time it refuses for half an hour or longer (one call every 90 s was refused 17 times running),
+ * whichever site or machine asks. The short back-off in
  * bingCall outlasts neither, so URL lookups pace themselves: wait for the minute to turn, and stop
  * at the second refusal in a row instead of knocking every few seconds.
  */
@@ -218,7 +219,7 @@ export function throttleWake(now: number, windowStart: number): number {
   return windowStart ? Math.max(now + 5_000, windowStart + URL_INFO_WINDOW_MS) : now + URL_INFO_WINDOW_MS;
 }
 
-const BING_RATION = "Bing rations URL lookups for the whole account: about 10 a minute, and after a few dozen it can refuse for many minutes.";
+const BING_RATION = "Bing rations URL lookups for the whole account: about 10 a minute, and after a few dozen it can refuse for half an hour or longer.";
 
 /**
  * Status of each URL in order, until the deadline or until Bing refuses twice in a row. Returns the
@@ -263,7 +264,7 @@ async function urlRows(site: string, urls: string[], deadline: number): Promise<
 /** Why a lookup stopped short, in words the caller can act on. Pure, for tests. */
 export function stopNote(checked: number, left: number, refused: boolean, next: string): string {
   if (!left) return "";
-  if (refused) return `${checked ? `Bing stopped answering after ${checked} URLs` : "Bing refused every lookup in this call"}. ${BING_RATION} Wait a while (another scan may be using the allowance), then ${next}.`;
+  if (refused) return `${checked ? `Bing stopped answering after ${checked} URLs` : "Bing refused every lookup in this call"}. ${BING_RATION} Asking again within minutes does not help: come back later (another scan may also be using the allowance), then ${next}.`;
   return `${left} URLs not checked yet. ${BING_RATION} To continue, ${next} (a larger maxSeconds covers more per call).`;
 }
 
@@ -393,7 +394,7 @@ export function registerBingTools(server: McpServer) {
     "bing_url_info",
     {
       title: "Bing URL status",
-      description: "What Bing knows about URLs. With urls: per URL its state (ok, empty = crawled but the stored copy has no bytes, notCrawled, unknown = no record), when Bing found and last crawled it, size, anchors, and its Bing clicks and impressions over the roughly 3 months of page data Bing keeps. With sitemap: checks every URL in a sitemap and returns counts per state plus only the problem URLs. Bing rations these lookups (about 10 a minute, and it can refuse for many minutes after a few dozen), so a call covers what fits in maxSeconds and returns nextOffset or notChecked for the rest. Push empty or unknown URLs with indexnow_submit.",
+      description: "What Bing knows about URLs. With urls: per URL its state (ok, empty = crawled but the stored copy has no bytes, notCrawled, unknown = no record), when Bing found and last crawled it, size, anchors, and its Bing clicks and impressions over the roughly 3 months of page data Bing keeps. With sitemap: checks every URL in a sitemap and returns counts per state plus only the problem URLs. Bing rations these lookups (about 10 a minute, and after a few dozen it can refuse for half an hour or longer), so a call covers what fits in maxSeconds and returns nextOffset or notChecked for the rest. Push empty or unknown URLs with indexnow_submit.",
       inputSchema: {
         siteUrl: siteParam,
         urls: z.array(z.string().url()).min(1).max(20).optional().describe("Full URLs on that site."),

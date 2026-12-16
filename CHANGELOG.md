@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+- `bing_url_info` tells the caller that Bing's longer refusal lasts half an hour or more (measured: one lookup every 90 seconds was refused 17 times in a row), so asking again within minutes is pointless.
+
 ## [0.19.1] - 2026-12-16
 
 ### Fixed

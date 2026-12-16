@@ -122,6 +122,6 @@ test("throttleWake waits out the minute that began with the first answered looku
 test("stopNote says why a lookup stopped short and what to do next", () => {
   assert.equal(stopNote(20, 0, false, "x"), "", "everything checked: nothing to explain");
   assert.match(stopNote(20, 91, false, "call again with offset=20"), /^91 URLs not checked yet\..*call again with offset=20 \(a larger maxSeconds/);
-  assert.match(stopNote(27, 84, true, "call again with offset=27"), /^Bing stopped answering after 27 URLs\..*Wait a while.*then call again with offset=27\.$/);
+  assert.match(stopNote(27, 84, true, "call again with offset=27"), /^Bing stopped answering after 27 URLs\..*come back later.*then call again with offset=27\.$/);
   assert.match(stopNote(0, 172, true, "call again with offset=0"), /^Bing refused every lookup in this call\./, "an empty result is explained, not left looking like success");
 });
