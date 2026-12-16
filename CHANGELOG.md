@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-16
+
 ### Added
 - **`pagespeed` can show the page.** With `screenshot: true` the full-page screenshot Lighthouse already takes comes back as screen-sized images (412 px wide on mobile, re-encoded as JPEG), so the model can see what a visitor sees: layout breaks, overlapping banners, images that never loaded. `screens` (default 6) and `startScreen` page through long pages; the result says how many screens the page has and what to call next. A tail shorter than a quarter screen joins the last screen rather than coming back as a strip. Lighthouse caps the capture at 16,383 px of height, and the note says when a page was cut there.
 - **Image tools rotate, crop to a region and preview.** `github_commit_image`, `github_commit_attachment` and `wp_upload_media` take `rotate` (degrees, corners filled white) and `crop` (left, top, width and height as fractions of the image), applied before resizing and variants. A dry run now returns preview images: the whole source with a 10% grid to pick a crop from, and each output as it would be committed. The previews go back as image content next to the JSON, so no image data ever passes through the model's text.
@@ -312,6 +314,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
 [Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.16.0...HEAD
+[0.17.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.14.0...v0.15.0
