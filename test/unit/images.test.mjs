@@ -76,6 +76,15 @@ test("multiSeedSummary finds the words seeds have in common, leaving out the see
   assert.deepEqual(r.sharedWords.map((w) => [w.word, w.seeds]), [["free", 3], ["checklist", 2], ["online", 2]]);
   assert.equal(r.sharedWords[0].suggestions, 4, "free appears in four suggestions");
   assert.ok(!r.sharedWords.some((w) => ["seo", "audit", "tools", "keyword", "research"].includes(w.word)), "seed words are excluded");
+  assert.ok(!r.sharedWords.some((w) => w.word === "tool"), "\"tool\" is the seed word \"tools\", not a modifier");
+
+  // The question prefixes the tool adds to every seed would otherwise top the list on every call.
+  const withPrefixes = [
+    { seed: "seo audit", all: ["how seo audit works", "best seo audit free"], questions: [] },
+    { seed: "keyword research", all: ["how keyword research works", "best keyword research free"], questions: [] },
+  ];
+  assert.deepEqual(multiSeedSummary(withPrefixes).sharedWords.map((w) => w.word), ["how", "works", "best", "free"]);
+  assert.deepEqual(multiSeedSummary(withPrefixes, ["how", "what", "best"]).sharedWords.map((w) => w.word), ["works", "free"]);
 });
 
 test("multiSeedSummary merges seeds and ranks suggestions they share", () => {

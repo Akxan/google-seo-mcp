@@ -387,7 +387,7 @@ export function registerCrawlTools(server: McpServer) {
         return { seed: seeds[0], hl: a.hl, gl: a.gl, requests: groups.length, uniqueSuggestions: all.length, questions, groups: groups.filter((g) => g.suggestions.length).map(({ seed: _s, ...g }) => g), all };
       }
       const bySeed = seeds.map((seed) => ({ seed, ...summarize(groups.filter((g) => g.seed === seed)) }));
-      return { seeds, hl: a.hl, gl: a.gl, requests: groups.length, ...multiSeedSummary(bySeed) };
+      return { seeds, hl: a.hl, gl: a.gl, requests: groups.length, ...multiSeedSummary(bySeed, [...prefixes, ...(a.extraPrefixes ?? [])]) };
     }),
   );
 }
@@ -397,16 +397,19 @@ export function registerCrawlTools(server: McpServer) {
  * or more seeds return, and the words that recur across seeds. Autocomplete answers start with the seed,
  * so different seeds rarely give the same full suggestion; the words they add ("free", "checklist",
  * "near me") are what overlaps, and a word several seeds pull in is demand one page can serve. Seed words
- * themselves are left out. Pure, for tests.
+ * and the prefixes the tool itself put in front of every seed (`ignore`: how, what, best...) are left
+ * out, or they would top the list for every call; a trailing "s" is ignored when comparing, so "tool"
+ * does not count as new for the seed "seo tools". Pure, for tests.
  */
-export function multiSeedSummary(bySeed: { seed: string; all: string[]; questions: string[] }[]) {
+export function multiSeedSummary(bySeed: { seed: string; all: string[]; questions: string[] }[], ignore: string[] = []) {
   const seen = new Map<string, number>();
   for (const s of bySeed) for (const x of s.all) seen.set(x, (seen.get(x) ?? 0) + 1);
-  const seedWords = new Set(bySeed.flatMap((s) => contentWords(s.seed)));
+  const base = (w: string) => (w.length > 3 ? w.replace(/s$/, "") : w);
+  const known = new Set([...bySeed.map((s) => s.seed), ...ignore].flatMap((x) => contentWords(x)).map(base));
   const words = new Map<string, { seeds: Set<number>; suggestions: number }>();
   bySeed.forEach((s, i) => {
     for (const x of s.all) for (const w of new Set(contentWords(x))) {
-      if (seedWords.has(w)) continue;
+      if (known.has(base(w))) continue;
       const e = words.get(w) ?? { seeds: new Set<number>(), suggestions: 0 };
       e.seeds.add(i);
       e.suggestions++;
