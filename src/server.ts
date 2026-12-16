@@ -15,6 +15,7 @@ import { registerCrawlTools } from "./tools/crawl.js";
 import { registerAnalysisTools } from "./tools/analysis.js";
 import { registerGitHubTools } from "./tools/github.js";
 import { registerGmailTools } from "./tools/gmail.js";
+import { registerBingTools } from "./tools/bing.js";
 import { tool, type ToolExtra } from "./util.js";
 
 import { createRequire } from "node:module";
@@ -28,6 +29,7 @@ export function toolsetOf(name: string): string {
   if (name.startsWith("wp_")) return "wordpress";
   if (name.startsWith("github_")) return "github";
   if (name.startsWith("gmail_")) return "gmail";
+  if (name.startsWith("bing_")) return "bing";
   if (/^(page_audit|pagespeed|sitemap_check|robots_check|canonical_host_check|site_crawl|hreflang_check|compare_pages|social_preview_check|keyword_suggest)$/.test(name)) return "web";
   if (/^(ai_crawler_access|llms_txt_|structured_data_audit|geo_|eeat_audit|indexnow_submit|ai_citation_check|schema_|knowledge_graph_check|brand_mentions|ai_search_sources)/.test(name)) return "geo";
   if (/^(migration_check|cross_site_links|content_refresh_candidates|crux_history|crux_snapshot|wikipedia_pageviews|reviews_snapshot|seo_digest)$/.test(name)) return "analysis";
@@ -112,7 +114,7 @@ export interface ServerOptions {
 }
 
 /** Every toolset name toolsetOf() can return; used to reject typos in a request's narrowing parameter. */
-export const TOOLSETS = ["gsc", "ga4", "web", "geo", "analysis", "wordpress", "github", "gmail", "core"] as const;
+export const TOOLSETS = ["gsc", "ga4", "web", "geo", "analysis", "wordpress", "github", "gmail", "bing", "core"] as const;
 
 /** The options this process was started with (CLI flags and environment). Exported so the HTTP layer can narrow them per request without widening them. */
 export function configuredOptions(): ServerOptions {
@@ -133,6 +135,7 @@ function buildInstructions(opts: ServerOptions, wpSites: string[]): string {
     "Start with discovery when you do not know IDs: gsc_list_sites for Search Console properties (use the exact siteUrl string, e.g. 'sc-domain:example.com'), ga_list_properties for GA4 property IDs, wp_site_info / wp_list_posts for WordPress.",
     "Dates: Search Console data lags 2-3 days, so end ranges at '3daysAgo'; GA4 accepts 'today'/'yesterday'/'NdaysAgo'. Default look-back is 28 days; use gsc_compare_periods / ga_compare_periods for trends.",
     "Prefer the analysis tools over raw queries when the question is analytical: gsc_site_snapshot (overview, incl. AI Overviews/AI Mode share), gsc_search_analytics with scope='generativeAi' (which pages get AI-feature clicks), gsc_opportunities (striking-distance keywords), gsc_ctr_opportunities, gsc_cannibalization, gsc_question_queries (FAQ/AI Overview targets), content_refresh_candidates, ga_landing_page_seo (GA4 + GSC merged; also the check for GA4 under-recording search traffic).",
+    !opts.toolsets || opts.toolsets.includes("bing") ? "Bing: bing_search_performance (clicks and impressions by date, query or page), bing_crawl_status (crawl, index, sitemaps, issues), bing_url_info; they accept the site as example.com or sc-domain:example.com." : "",
     "For on-page checks use page_audit / geo_page_score / structured_data_audit; site_crawl for whole-site issues; pagespeed for Core Web Vitals (slow, 15-60 s).",
     wpSites.length ? `WordPress sites configured: ${wpSites.join(", ")}. Posts built with BeTheme's page builder have empty post_content: read/edit them with wp_builder_list_items / wp_builder_update, not wp_update_post. Yoast SEO fields go through wp_update_seo / wp_bulk_update_seo. Run wp_builder_check before the first edit of a post.` : "No WordPress site is configured (WP_SITES unset), so wp_* tools are unavailable.",
     "Write tools (wp_update_*, wp_bulk_*, wp_set_*, wp_add_*, wp_delete_*, wp_builder_update, wp_run, github_commit_*, gsc_submit_sitemap, gsc_delete_*, gsc_add_site, ga_create_custom_dimension, ga_create_key_event, indexnow_submit) change live sites: fetch current content first, use dryRun when unsure, and send full replacement values. Confirm intent with the user before the first write in a task unless the user has asked you to work autonomously; then proceed without asking and report what changed.",
@@ -249,6 +252,7 @@ export function createServer(overrides: ServerOptions = {}): McpServer {
   registerAnalysisTools(server);
   registerGitHubTools(server);
   registerGmailTools(server);
+  registerBingTools(server);
   if (wpSites.length) registerWordPressTools(server, wpSites);
   // Prompts are the reliable path to the right tool: the sequence is written down instead of
   // inferred. Only register one whose toolsets are actually enabled here, so a narrowed

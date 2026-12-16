@@ -2,7 +2,7 @@
 
 # google-seo-mcp
 
-**SEO & GEO MCP server for Claude Code, Codex, Cursor and any MCP client — Google Search Console, Google Analytics 4, PageSpeed Insights, structured data, llms.txt, WordPress and GitHub as 102 tools, so an assistant can diagnose and fix technical SEO, content and generative-engine-optimization issues in one conversation.**
+**SEO & GEO MCP server for Claude Code, Codex, Cursor and any MCP client — Google Search Console, Google Analytics 4, PageSpeed Insights, structured data, llms.txt, WordPress and GitHub as 106 tools, so an assistant can diagnose and fix technical SEO, content and generative-engine-optimization issues in one conversation.**
 
 [![GitHub stars](https://img.shields.io/github/stars/Akxan/google-seo-mcp?style=flat&logo=github)](https://github.com/Akxan/google-seo-mcp/stargazers)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -39,6 +39,7 @@ Most SEO MCP servers wrap one API. Real SEO work crosses several: you find a str
 | **Analysis** (8) | `seo_digest` (what changed since the previous period: totals, the pages and queries that moved, what stopped bringing clicks, and which Google update ran meanwhile - the weekly check the server can also send by itself), `migration_check` (pre-migration URL safety net), `cross_site_links`, `content_refresh_candidates`, `crux_history`, `crux_snapshot` (latest real-user record with the LCP sub-part breakdown, so you can see whether LCP is slow because of the server, resource discovery, transfer or render-blocking), `wikipedia_pageviews` (monthly views per language for an entity, with seasonality and year-on-year change), `reviews_snapshot` |
 | **WordPress** (28, optional) | `wp_site_info`, `wp_list_posts`, `wp_get_post`, `wp_update_post`, `wp_seo_status`, `wp_update_seo`, `wp_bulk_update_seo` (Yoast fields), `wp_builder_check`, `wp_builder_list_items`, `wp_builder_update`, `wp_builder_restore` (BeTheme / Muffin Builder content, including the entries inside toggles, tabs and FAQ lists, which can also be appended to, with snapshot-based undo), `wp_list_media`, `wp_update_media` (alt text), `wp_upload_media` (fetch, convert, rotate, crop and resize an image into the media library, optionally as the featured image; dry run shows a preview), `wp_list_terms`, `wp_update_term`, `wp_internal_link_suggestions`, `wp_list_redirects`, `wp_add_redirect`, `wp_delete_redirect` (Yoast Premium), `wp_get_schema`, `wp_set_schema` (JSON-LD injection), `wp_get_seo_settings`, `wp_update_seo_settings` (site-wide Yoast: title templates, archive noindex, breadcrumbs, organization identity with its contact email, telephone and social profiles, sitemap), `wp_list_revisions`, `wp_update_post_from_revision` (rollback with a diff preview), `wp_delete_cache` (site-wide purge, critical-CSS regeneration, and clearing WP Rocket's used CSS after a header, footer or theme change), `wp_run` (raw WP-CLI) |
 | **GitHub** (8, optional) | `github_get_file` (also searches a whole file with `find` and returns line numbers and byte offsets, which works on private repositories where code search returns nothing), `github_list_dir`, `github_search_code`, `github_list_commits`, `github_commit_files` (atomic multi-file commits with full content, in-place find/replace edits for large files, or base64 binaries), `github_commit_image` (fetch an image URL, convert to webp, rotate, crop to a region or resize, add variants, commit; dry run returns preview images to check before committing), `github_commit_attachment` (same, from a Gmail attachment), `github_build_status` (did the commit actually build and go live: check runs, deployments, Cloudflare Workers Builds and Pages when a read-only Cloudflare token is set, or a direct fetch of the page) (so a static site can be edited from any client) |
+| **Bing Webmaster** (4, optional) | `bing_list_sites`, `bing_search_performance` (Bing clicks, impressions, CTR and position by day, query or page, or the queries behind one URL; sites can be named the Search Console way), `bing_crawl_status` (pages crawled and their HTTP outcomes, pages in Bing's index, crawl issues, sitemaps with their last read, inbound links), `bing_url_info` (whether Bing knows a URL, when it found and last crawled it, its Bing traffic) |
 | **Gmail** (2, optional) | `gmail_find_attachments` (read-only search of the authorized mailbox listing each message's attachments, so a photo someone emailed lands in the repo through `github_commit_attachment` without leaving the chat), `gmail_get_message` (read the body of an emailed draft article or a client's corrections, plain text or HTML, with paging) |
 
 Plus `google_auth_status` for diagnostics, and `oauth_list_grants` / `oauth_revoke_grant` to see and cut off the clients that connected through the [OAuth layer](#connect-a-client) (operator token only: a client that arrived through OAuth cannot see them). Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`), the server publishes `instructions` for the model, and there is a read-only mode and toolset filtering.
@@ -54,6 +55,7 @@ Plus `google_auth_status` for diagnostics, and `oauth_list_grants` / `oauth_revo
 - *"Before we move to the new host, verify every URL with traffic still resolves on new.example.com."*
 - *"Rewrite the SEO title and meta description of post 515 and publish it."*
 - *"Take this photo URL, make a 1200×675 webp cover plus a 1000-wide card, commit both to public/assets/img/blog/, then register the cover in src/lib/blog.js."*
+- *"How is example.com doing on Bing, which pages get the impressions, and has Bing read the sitemap lately?"*
 - *"Alba emailed three photos yesterday. Find them, turn the first one into the cover for the new post and commit it."*
 
 </details>
@@ -68,6 +70,7 @@ Plus `google_auth_status` for diagnostics, and `oauth_list_grants` / `oauth_revo
 | Web audits | `cheerio`, `image-size`, `sharp`, native `fetch` | PageSpeed Insights, CrUX (history and latest record with the LCP sub-part breakdown), Google Search Status Dashboard (core and spam update dates), Knowledge Graph, Wikidata, Wikimedia pageviews, Internet Archive CDX, Google Autocomplete, IndexNow, Perplexity, Brave, Places APIs over HTTPS |
 | WordPress | `ssh` + WP-CLI, two PHP helpers uploaded on first use | Yoast indexable rebuild, cache purge (WP Rocket / Super Cache / W3TC / LiteSpeed), mu-plugin for JSON-LD |
 | GitHub | REST + Git Data API, `sharp` for images | token from `GITHUB_TOKEN` or `gh auth token`; edits are validated to match exactly once before anything is committed |
+| Bing | Bing Webmaster API (JSON endpoint, API key) | read-only; one key covers every site verified in the Bing account |
 | Hosted mode | `node:sqlite`, `google-auth-library` OAuth2, GitHub App (RS256 JWT → installation tokens), server-rendered HTML | optional multi-tenant web UI: Google sign-in, encrypted refresh tokens, per-user bearer tokens, per-user GitHub access |
 | Validation | `zod` schemas per tool | descriptions double as LLM documentation |
 | Quality | smoke test with tool-list snapshot, secret-scan git hooks | `npm test`, `npm run check:secrets` |
@@ -97,6 +100,7 @@ flowchart LR
             WP[wp.ts]
             GH[github.ts]
             GM[gmail.ts]
+            BG[bing.ts]
         end
         T1 --> S
         T2 --> S
@@ -109,6 +113,7 @@ flowchart LR
         WPH[(WordPress host<br/>WP-CLI over SSH)]
         GHA[(GitHub)]
         GMA[(Gmail<br/>read-only)]
+        BGA[(Bing Webmaster<br/>API)]
         X[(Wikidata · Wikimedia<br/>Internet Archive · IndexNow<br/>Perplexity · Brave · Places)]
     end
 
@@ -125,6 +130,7 @@ flowchart LR
     GH --> GHA
     GM --> GMA
     GM --> GHA
+    BG --> BGA
 ```
 
 **Request path.** A client calls a tool → `src/util.ts` `tool()` wraps the handler (JSON result or an actionable `isError`) → the handler talks to one or more upstreams → results are flattened into compact JSON (`{dimension: value, metric: number}` rows, totals first). Long-running tools (`pagespeed`, `site_crawl`, `migration_check`) send progress notifications.
@@ -135,7 +141,7 @@ flowchart LR
 
 **Hosted mode.** With the `SEO_MCP_HOSTED_*` variables set, `src/hosted/` adds a landing page, Google OAuth sign-in and a token dashboard. A `seo_…` bearer token on `/mcp` resolves to that user's encrypted refresh token, and the request runs inside an `AsyncLocalStorage` scope so every Google client created by the tools uses that grant instead of the operator's credentials; the server instance for such requests is read-only and limited to own-data toolsets.
 
-**Safety.** Write tools are recognised by name and receive `readOnlyHint:false` (`destructiveHint:true` for deletes, raw WP-CLI and commits). `--read-only` drops them at registration; `--toolsets=gsc,web` trims the tool list (102 definitions ≈ 36k tokens). Server instructions tell the model that fetched page text and CMS content are untrusted data.
+**Safety.** Write tools are recognised by name and receive `readOnlyHint:false` (`destructiveHint:true` for deletes, raw WP-CLI and commits). `--read-only` drops them at registration; `--toolsets=gsc,web` trims the tool list (106 definitions ≈ 37k tokens). Server instructions tell the model that fetched page text and CMS content are untrusted data.
 
 ## Quick start
 
@@ -325,7 +331,7 @@ LangChain (`langchain-mcp-adapters`), Google ADK (`MCPToolset`) and the Vercel A
 ### Third-party and local models
 
 - Desktop: Cherry Studio and Cline let you pick DeepSeek, Qwen, GLM, Kimi or a local Ollama model and add this server as a Streamable HTTP MCP server with the Authorization header.
-- The tool catalogue is about 36k tokens and travels with every turn, and 102 tools are a lot for smaller models. Point them at a second, read-only instance with a trimmed toolset and its own token, so a confused model can neither write nor see what it does not need:
+- The tool catalogue is about 37k tokens and travels with every turn, and 106 tools are a lot for smaller models. Point them at a second, read-only instance with a trimmed toolset and its own token, so a confused model can neither write nor see what it does not need:
 
 ```yaml
 # docker-compose.yml: a second service next to the main one
@@ -365,6 +371,7 @@ All settings live in `.env` (see [`.env.example`](.env.example), which documents
 | `CRUX_API_KEY`, `GOOGLE_API_KEY` | Chrome UX Report API, Knowledge Graph Search API (free; fall back to `PAGESPEED_API_KEY`) |
 | `BRAVE_API_KEY`, `PERPLEXITY_API_KEY`, `GOOGLE_PLACES_API_KEY` | optional: brand mentions, AI citation check, Google reviews |
 | `INDEXNOW_KEY`, `INDEXNOW_KEY_LOCATION` | optional: IndexNow submissions |
+| `BING_WEBMASTER_API_KEY` | optional: the `bing_*` tools; Bing Webmaster Tools → Settings → API access → API Key (free, one key for every site verified in the account) |
 | `GITHUB_TOKEN` | GitHub tools (falls back to `gh auth token`) |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | optional: a read-only Cloudflare API token (Account → Workers Scripts Read, Workers CI Read, Cloudflare Pages Read) and its account ID, so `github_build_status` can report Workers Builds and Pages deployments, which often do not report to GitHub |
 | `GMAIL_CREDENTIALS` | optional: authorized_user JSON written by `npm run auth -- --gmail` (Gmail read-only), for `gmail_find_attachments` / `github_commit_attachment` |
@@ -384,7 +391,7 @@ Client support, as tested on 2026-09-17: the **Claude Code CLI** lists them as `
 
 In HTTP mode a single instance can also be narrowed **per connection**, without changing the server's configuration or affecting other clients: append `?toolsets=gsc,ga4,web,geo,analysis` to the endpoint URL, and `?readOnly=1` to make that entry point unable to write. Both parameters only ever remove access — a request cannot reach a toolset the instance was not started with, and cannot turn a read-only tenant into a writing one. An unknown toolset name returns 400 rather than silently yielding an empty server.
 
-The full set of tool definitions costs roughly 36k tokens in every conversation. Pointing a day-to-day client at `/mcp?toolsets=gsc,ga4,web,geo,analysis` cuts that to about 21k, and `?toolsets=gsc,ga4` to about 12k; keep the full URL for the connection you use to edit sites.
+The full set of tool definitions costs roughly 37k tokens in every conversation. Pointing a day-to-day client at `/mcp?toolsets=gsc,ga4,web,geo,analysis` cuts that to about 21k, and `?toolsets=gsc,ga4` to about 12k; keep the full URL for the connection you use to edit sites.
 | `SEO_MCP_MAX_RESULT_CHARS` | cap on a single tool result (default 120000); oversized arrays are trimmed with a note on how to narrow the query |
 | `MCP_TRANSPORT=http`, `MCP_HOST`, `MCP_PORT`, `MCP_PATH`, `MCP_AUTH_TOKEN` | HTTP mode |
 | `SEO_MCP_OAUTH=1` | HTTP mode: also accept OAuth, for clients that cannot send an `Authorization` header (ChatGPT). Needs `MCP_AUTH_TOKEN`; grants live in `<SEO_MCP_DATA_DIR>/oauth.db` |
@@ -455,7 +462,7 @@ test/               unit tests · smoke test · tool snapshot
 
 ### What is google-seo-mcp?
 
-google-seo-mcp is an open-source (MIT) [Model Context Protocol](https://modelcontextprotocol.io) server that lets an AI assistant do SEO and GEO work end to end: read Google Search Console and GA4 data, audit pages and structured data, check how AI search engines see a site, and publish fixes to WordPress or a GitHub-hosted static site. It exposes 102 tools and runs locally over stdio or as a 24/7 Streamable HTTP server.
+google-seo-mcp is an open-source (MIT) [Model Context Protocol](https://modelcontextprotocol.io) server that lets an AI assistant do SEO and GEO work end to end: read Google Search Console and GA4 data, audit pages and structured data, check how AI search engines see a site, and publish fixes to WordPress or a GitHub-hosted static site. It exposes 106 tools and runs locally over stdio or as a 24/7 Streamable HTTP server.
 
 ### How is it different from other SEO MCP servers?
 
@@ -467,7 +474,7 @@ It works with any MCP client: Claude Code, Claude Desktop and claude.ai, OpenAI 
 
 ### Do I need API keys, and does it cost anything?
 
-The server is free. Search Console and GA4 use your own Google service account or OAuth credentials at no charge, and PageSpeed Insights, CrUX and the Knowledge Graph use a free Google API key. Paid third-party keys are optional and only power a few tools: Perplexity for `ai_citation_check` and `ai_search_sources`, Brave Search for `brand_mentions`, Google Places for `reviews_snapshot`. See [Configuration](#configuration).
+The server is free. Search Console and GA4 use your own Google service account or OAuth credentials at no charge, PageSpeed Insights, CrUX and the Knowledge Graph use a free Google API key, and Bing data needs a free API key from your Bing Webmaster Tools account. Paid third-party keys are optional and only power a few tools: Perplexity for `ai_citation_check` and `ai_search_sources`, Brave Search for `brand_mentions`, Google Places for `reviews_snapshot`. See [Configuration](#configuration).
 
 ### Can it change my live website, and how is that kept safe?
 
@@ -498,7 +505,7 @@ Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for
 
 ## Keywords
 
-MCP server · Model Context Protocol · SEO MCP · GEO · generative engine optimization · AEO · answer engine optimization · AI SEO agent · AI search visibility · ChatGPT search · Perplexity · Google AI Overviews · Google AI Mode · AI Overviews clicks in Search Console · branded queries · Google core update · Google-Agent · SEO tools for Claude Code · Claude MCP · Claude Code · OpenAI Codex MCP · Cursor MCP · Gemini CLI MCP · Claude Agent SDK · OpenAI Agents SDK · LangChain MCP · n8n · Dify · DeepSeek · Google Search Console API · Google Analytics 4 API · GA4 Data API · PageSpeed Insights API · Core Web Vitals · CrUX · technical SEO audit · site crawler · static site publishing · Astro · Cloudflare Pages · webp image pipeline · Gmail attachments · structured data · schema.org · JSON-LD · FAQPage · llms.txt · AI crawlers · GPTBot · ClaudeBot · PerplexityBot · robots.txt · sitemap · hreflang · keyword cannibalization · striking distance keywords · content decay · E-E-A-T · Knowledge Graph · Wikipedia pageviews · Wayback Machine · IndexNow · LCP breakdown · canonical host check · redirect chain · index bloat · WordPress SEO automation · Yoast SEO · WP-CLI · post scheduling · TypeScript
+MCP server · Model Context Protocol · SEO MCP · GEO · generative engine optimization · AEO · answer engine optimization · AI SEO agent · AI search visibility · ChatGPT search · Perplexity · Google AI Overviews · Google AI Mode · AI Overviews clicks in Search Console · branded queries · Google core update · Google-Agent · SEO tools for Claude Code · Claude MCP · Claude Code · OpenAI Codex MCP · Cursor MCP · Gemini CLI MCP · Claude Agent SDK · OpenAI Agents SDK · LangChain MCP · n8n · Dify · DeepSeek · Google Search Console API · Bing Webmaster Tools API · Google Analytics 4 API · GA4 Data API · PageSpeed Insights API · Core Web Vitals · CrUX · technical SEO audit · site crawler · static site publishing · Astro · Cloudflare Pages · webp image pipeline · Gmail attachments · structured data · schema.org · JSON-LD · FAQPage · llms.txt · AI crawlers · GPTBot · ClaudeBot · PerplexityBot · robots.txt · sitemap · hreflang · keyword cannibalization · striking distance keywords · content decay · E-E-A-T · Knowledge Graph · Wikipedia pageviews · Wayback Machine · IndexNow · LCP breakdown · canonical host check · redirect chain · index bloat · WordPress SEO automation · Yoast SEO · WP-CLI · post scheduling · TypeScript
 
 ## Star history
 

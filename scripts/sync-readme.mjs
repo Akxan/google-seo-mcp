@@ -27,6 +27,7 @@ const groupLabels = {
   "**WordPress**": "wordpress",
   "**GitHub**": "github",
   "**Gmail**": "gmail",
+  "**Bing Webmaster**": "bing",
 };
 
 const edits = [];

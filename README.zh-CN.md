@@ -76,6 +76,7 @@
 | `github_get_file` / `github_list_dir` / `github_search_code` / `github_list_commits` / `github_build_status` / `github_commit_files` / `github_commit_image` | 读写 GitHub 仓库：一次提交多个文件（整文件、对大文件做局部 find/replace、base64 二进制），从网址取图在服务器上转 webp、旋转、按区域裁剪或缩放、生成变体后提交（dryRun 返回预览图，先看再提交）；静态站可从任何客户端修改（用 `GITHUB_TOKEN` 或本机 `gh` 登录）；`github_build_status` 查提交后站点是否真的构建成功并上线（检查项、部署记录，或对不回报状态的托管商直接抓页面验证）；`github_get_file` 用 `find` 可以在整个文件里搜索，返回行号和字节偏移（私有仓库的代码搜索查不到内容时用它）；`github_build_status` 配了只读 Cloudflare 令牌后还能读 Workers Builds 与 Pages 的部署状态 |
 | `gmail_get_message` | 读取一封邮件的正文（纯文本或 HTML 转文本，支持分页），用于接收别人邮件发来的文章草稿或修改意见 |
 | `oauth_list_grants` / `oauth_revoke_grant` | 查看谁通过 OAuth 连着这台服务(客户端名、权限范围、调用次数、最后一次调用),并一键吊销;只有运营者令牌能看到这两个工具,通过 OAuth 连进来的客户端看不到 |
+| `bing_list_sites` / `bing_search_performance` / `bing_crawl_status` / `bing_url_info` | Bing 站长工具（只读，需 `BING_WEBMASTER_API_KEY`）：按日期、关键词、页面看 Bing 的点击、展示、点击率和排名，或某个网址背后的关键词；抓取量与 HTTP 结果、Bing 索引页数、抓取问题、站点地图最后一次读取时间、外链；某个网址 Bing 是否已发现、何时抓取、带来多少流量。站点可以按 Search Console 的写法填 |
 | `gmail_find_attachments` / `github_commit_attachment` | 只读搜索已授权的 Gmail 邮箱并列出每封邮件的附件；把邮件里的照片在服务器上转 webp、旋转、裁剪、生成变体后直接提交进仓库，全程不经过客户端 |
 
 日期参数支持 `YYYY-MM-DD`、`today`、`yesterday`、`28daysAgo` 这类写法。
@@ -340,7 +341,7 @@ LangChain（`langchain-mcp-adapters`）、Google ADK（`MCPToolset`）、Vercel 
 ### 第三方模型和本地模型
 
 - 桌面端：Cherry Studio、Cline 可以选 DeepSeek、Qwen、GLM、Kimi 或本地 Ollama 模型，把本服务作为 Streamable HTTP 类型的 MCP 服务器加进去，请求头填 Authorization 即可。
-- 工具定义约 3.6 万 token，每一轮对话都要发；102 个工具对小模型来说太多了。给它们单独开一个只读、精简工具集、单独令牌的实例，模型再糊涂也写不了东西，也看不到用不着的工具：
+- 工具定义约 3.7 万 token，每一轮对话都要发；106 个工具对小模型来说太多了。给它们单独开一个只读、精简工具集、单独令牌的实例，模型再糊涂也写不了东西，也看不到用不着的工具：
 
 ```yaml
 # docker-compose.yml：在主服务旁边再加一个
@@ -429,7 +430,7 @@ LangChain（`langchain-mcp-adapters`）、Google ADK（`MCPToolset`）、Vercel 
 
 客户端支持情况（2026-09-17 实测）：**Claude Code 终端版可用**，命令形如 `/google-seo:monthly_report`，输入片段即可筛选；**Claude Code 的 VS Code 扩展不支持**把 MCP 提示词做成斜杠命令（官方 issue 已标记为不计划支持）；桌面 App 是否支持没有官方文档。所有参数都设成可选，因为部分客户端会列出提示词却从不向用户索要参数，缺参数时正文会让模型自己查或问你，而不是直接报错。
 
-- **工具集筛选**：`--toolsets=gsc,ga4,web` 或 `SEO_MCP_TOOLSETS`，可选 `gsc`、`ga4`、`web`、`geo`、`analysis`、`wordpress`、`github`、`gmail`。102 个工具的定义约 3.6 万 token，每次对话都会完整加载，只用部分功能时应当裁剪。
+- **工具集筛选**：`--toolsets=gsc,ga4,web` 或 `SEO_MCP_TOOLSETS`，可选 `gsc`、`ga4`、`web`、`geo`、`analysis`、`wordpress`、`github`、`gmail`、`bing`。106 个工具的定义约 3.7 万 token，每次对话都会完整加载，只用部分功能时应当裁剪。
 - **按连接裁剪（HTTP 模式）**：在 URL 后面加 `?toolsets=...` 就能让某一个客户端只加载它需要的工具，服务端不用改配置，也不影响其他客户端。加 `?readOnly=1` 可以让这个入口完全不能写。两个参数**只能收窄权限**：请求不到实例本身没开的工具集，也无法把只读实例变成可写。工具集名字拼错会直接返回 400，而不是静默给你一个空服务器。
 
   | 连接 URL | 工具数 | 约耗 token |
@@ -476,6 +477,7 @@ Cookie 为 `HttpOnly`、`SameSite=Lax`，HTTPS 下带 `Secure`；表单带 CSRF 
 | `WP_SITES` | 无 | WordPress 站点 SSH 配置 JSON 数组，见 WordPress 工具一节 |
 | `PAGESPEED_API_KEY` | 无 | PageSpeed Insights API 密钥；不设则用公共匿名配额，经常已耗尽 |
 | `INDEXNOW_KEY` / `INDEXNOW_KEY_LOCATION` | 无 | IndexNow 密钥及密钥文件 URL |
+| `BING_WEBMASTER_API_KEY` | 无 | Bing 站长工具 API 密钥（Bing Webmaster Tools → 设置 → API 访问 → API 密钥，免费），`bing_*` 工具用；一个密钥覆盖账号里所有已验证的站点 |
 | `PERPLEXITY_API_KEY` | 无 | Perplexity API 密钥，`ai_citation_check` 与 `ai_search_sources` 需要 |
 | `GOOGLE_API_KEY` / `CRUX_API_KEY` | 无 | 知识图谱与 CrUX 的密钥，未设时复用 `PAGESPEED_API_KEY` |
 | `BRAVE_API_KEY` | 无 | Brave Search，仅 `brand_mentions` |
@@ -496,7 +498,7 @@ Cookie 为 `HttpOnly`、`SameSite=Lax`，HTTPS 下带 `Secure`；表单带 CSRF 
 
 ### google-seo-mcp 是什么？
 
-google-seo-mcp 是一个开源（MIT）的 [Model Context Protocol](https://modelcontextprotocol.io) 服务，让 AI 助手从头到尾完成 SEO 和 GEO 工作：读取 Google Search Console 和 GA4 数据，审计页面和结构化数据，检查 AI 搜索引擎怎么看你的网站，再把修改发布到 WordPress 或托管在 GitHub 上的静态站。共 102 个工具，可以在本机通过 stdio 运行，也可以作为 Streamable HTTP 服务 24 小时运行。
+google-seo-mcp 是一个开源（MIT）的 [Model Context Protocol](https://modelcontextprotocol.io) 服务，让 AI 助手从头到尾完成 SEO 和 GEO 工作：读取 Google Search Console 和 GA4 数据，审计页面和结构化数据，检查 AI 搜索引擎怎么看你的网站，再把修改发布到 WordPress 或托管在 GitHub 上的静态站。共 106 个工具，可以在本机通过 stdio 运行，也可以作为 Streamable HTTP 服务 24 小时运行。
 
 ### 和其他 SEO MCP 有什么不同？
 
@@ -508,7 +510,7 @@ google-seo-mcp 是一个开源（MIT）的 [Model Context Protocol](https://mode
 
 ### 需要哪些 API 密钥，要花钱吗？
 
-服务本身免费。Search Console 和 GA4 用你自己的 Google 服务账号或 OAuth 授权，不收费；PageSpeed Insights、CrUX、Knowledge Graph 用免费的 Google API 密钥。付费的第三方密钥都是可选的，只影响少数几个工具：Perplexity（`ai_citation_check`、`ai_search_sources`）、Brave Search（`brand_mentions`）、Google Places（`reviews_snapshot`）。详见「环境变量」一节。
+服务本身免费。Search Console 和 GA4 用你自己的 Google 服务账号或 OAuth 授权，不收费；PageSpeed Insights、CrUX、Knowledge Graph 用免费的 Google API 密钥；Bing 的数据需要在 Bing 站长工具里免费生成一个 API 密钥。付费的第三方密钥都是可选的，只影响少数几个工具：Perplexity（`ai_citation_check`、`ai_search_sources`）、Brave Search（`brand_mentions`）、Google Places（`reviews_snapshot`）。详见「环境变量」一节。
 
 ### 会改动我的线上网站吗？安全吗？
 
@@ -537,6 +539,7 @@ google-seo-mcp 是一个开源（MIT）的 [Model Context Protocol](https://mode
 
 - 「看一下过去 28 天和前 28 天相比，哪些页面点击掉得最多」→ `gsc_compare_periods`
 - 「检查 https://example.com/pricing 是否被索引」→ `gsc_inspect_url`
+- 「example.com 在 Bing 上表现怎么样，哪些页面有展示，Bing 最近读过站点地图没有」→ `bing_search_performance`、`bing_crawl_status`
 - 「GA4 里过去 7 天自然搜索流量最高的落地页，带跳出率」→ `ga_run_report`，
   `dimensions: ["landingPage"]`, `metrics: ["sessions","bounceRate"]`,
   `dimensionFilters: [{ field: "sessionDefaultChannelGroup", value: "Organic Search" }]`
