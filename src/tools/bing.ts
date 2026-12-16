@@ -205,30 +205,36 @@ export function bingUrlState(info: Record<string, unknown> | null | undefined): 
 type UrlRow = { url: string; error: string } | { url: string; state: BingUrlState; known: boolean; discovered: string | null; lastCrawled: string | null; httpStatus?: number; documentSize?: number; anchors: number; childUrls?: number };
 
 /**
- * Bing answers about ten GetUrlInfo calls a minute per site, then ErrorCode 5 until a minute after
- * the first of them (measured 2026-12: ten answers, refusals up to second 60, ten more). The short
- * back-off in bingCall cannot outlast that, so URL lookups wait for the window themselves.
+ * Bing rations GetUrlInfo per API key, in two layers (measured 2026-12). Ten calls are answered,
+ * then ErrorCode 5 until a minute after the first of them. And after a few dozen lookups in a short
+ * time it refuses for many minutes on end, whichever site or machine asks. The short back-off in
+ * bingCall outlasts neither, so URL lookups pace themselves: wait for the minute to turn, and stop
+ * at the second refusal in a row instead of knocking every few seconds.
  */
 const URL_INFO_WINDOW_MS = 61_000;
 
-/** When to try again after a refusal: once the window that began at windowStart is over, or in 10 s when its start is unknown. Pure, for tests. */
+/** When to try again after a refusal: when the minute that began at windowStart is over, or a full minute from now when its start is unknown. Pure, for tests. */
 export function throttleWake(now: number, windowStart: number): number {
-  return Math.max(now + 10_000, windowStart ? windowStart + URL_INFO_WINDOW_MS : 0);
+  return windowStart ? Math.max(now + 5_000, windowStart + URL_INFO_WINDOW_MS) : now + URL_INFO_WINDOW_MS;
 }
 
+const BING_RATION = "Bing rations URL lookups for the whole account: about 10 a minute, and after a few dozen it can refuse for many minutes.";
+
 /**
- * Status of each URL in order, waiting out Bing's per-minute limit, until the deadline. Returns fewer
- * rows than URLs when time runs out (the caller reports the rest as not checked). A URL Bing answers
- * with a real error (ErrorCode 2 for some) gets its own error instead of sinking the batch.
+ * Status of each URL in order, until the deadline or until Bing refuses twice in a row. Returns the
+ * rows it got (fewer than URLs when it stopped early; the caller reports the rest as not checked)
+ * and whether Bing's refusals were what stopped it. A URL Bing answers with a real error (ErrorCode 2
+ * for some) gets its own error instead of sinking the batch.
  */
-async function urlRows(site: string, urls: string[], deadline: number): Promise<UrlRow[]> {
+async function urlRows(site: string, urls: string[], deadline: number): Promise<{ rows: UrlRow[]; refused: boolean }> {
   const rows: UrlRow[] = [];
-  let windowStart = 0;
+  let windowStart = 0, refusals = 0;
   for (const url of urls) {
     for (;;) {
       try {
         const info = await bingCall<Record<string, unknown>>("GetUrlInfo", { siteUrl: site, url }, undefined, { retryThrottle: false });
         windowStart ||= Date.now();
+        refusals = 0;
         const state = bingUrlState(info);
         rows.push({
           url, state,
@@ -243,14 +249,22 @@ async function urlRows(site: string, urls: string[], deadline: number): Promise<
         break;
       } catch (e) {
         if (!(e instanceof BingThrottled)) { rows.push({ url, error: (e as Error).message }); break; }
+        if (++refusals >= 2) return { rows, refused: true };
         const wake = throttleWake(Date.now(), windowStart);
-        if (wake >= deadline) return rows;
+        if (wake >= deadline) return { rows, refused: !rows.length };
         await sleep(wake - Date.now());
         windowStart = 0;
       }
     }
   }
-  return rows;
+  return { rows, refused: false };
+}
+
+/** Why a lookup stopped short, in words the caller can act on. Pure, for tests. */
+export function stopNote(checked: number, left: number, refused: boolean, next: string): string {
+  if (!left) return "";
+  if (refused) return `${checked ? `Bing stopped answering after ${checked} URLs` : "Bing refused every lookup in this call"}. ${BING_RATION} Wait a while (another scan may be using the allowance), then ${next}.`;
+  return `${left} URLs not checked yet. ${BING_RATION} To continue, ${next} (a larger maxSeconds covers more per call).`;
 }
 
 /** Counts per state plus only the rows that need attention, for a sitemap-wide scan. Pure, for tests. */
@@ -379,20 +393,20 @@ export function registerBingTools(server: McpServer) {
     "bing_url_info",
     {
       title: "Bing URL status",
-      description: "What Bing knows about URLs. With urls: per URL its state (ok, empty = crawled but the stored copy has no bytes, notCrawled, unknown = no record), when Bing found and last crawled it, size, anchors, and its Bing clicks and impressions over the roughly 3 months of page data Bing keeps. With sitemap: checks every URL in a sitemap and returns counts per state plus only the problem URLs. Bing answers about 10 URLs a minute, so a call covers what fits in maxSeconds and returns nextOffset for the rest. Push empty or unknown URLs with indexnow_submit.",
+      description: "What Bing knows about URLs. With urls: per URL its state (ok, empty = crawled but the stored copy has no bytes, notCrawled, unknown = no record), when Bing found and last crawled it, size, anchors, and its Bing clicks and impressions over the roughly 3 months of page data Bing keeps. With sitemap: checks every URL in a sitemap and returns counts per state plus only the problem URLs. Bing rations these lookups (about 10 a minute, and it can refuse for many minutes after a few dozen), so a call covers what fits in maxSeconds and returns nextOffset or notChecked for the rest. Push empty or unknown URLs with indexnow_submit.",
       inputSchema: {
         siteUrl: siteParam,
         urls: z.array(z.string().url()).min(1).max(20).optional().describe("Full URLs on that site."),
         sitemap: z.string().url().optional().describe("Instead of urls: a sitemap (index or file) whose URLs are all checked."),
         offset: z.number().int().min(0).default(0).describe("Sitemap scan: URL to start at (the nextOffset of the previous reply)."),
-        maxSeconds: z.number().int().min(20).max(840).default(90).describe("Time budget. About 10 URLs fit per minute (20 in the default 90 s); raise it to cover more of a sitemap in one call if the client waits that long."),
+        maxSeconds: z.number().int().min(20).max(840).default(90).describe("Time budget. At best 10 URLs fit per minute (20 in the default 90 s); raise it to cover more of a sitemap in one call if the client waits that long."),
       },
     },
     tool(async (a, extra) => {
       if (Boolean(a.urls?.length) === Boolean(a.sitemap)) throw new Error("Give either urls or sitemap.");
       const deadline = Date.now() + a.maxSeconds * 1000;
       const site = await resolveSite(a.siteUrl);
-      const stop = heartbeat(extra, "Asking Bing about each URL (about 10 a minute)");
+      const stop = heartbeat(extra, "Asking Bing about each URL (it answers about 10 a minute)");
       try {
         if (a.sitemap) {
           const sm = await collectSitemapUrls(a.sitemap, { maxUrls: 5000 });
@@ -401,10 +415,11 @@ export function registerBingTools(server: McpServer) {
           if (!all.length) throw new Error(`No URLs found in ${a.sitemap}${failed.length ? ` (${failed[0].error})` : ""}.`);
           const host = siteKey(site)!.host;
           const onSite = all.filter((u) => siteKey(u)?.host === host);
-          const rows = await urlRows(site, onSite.slice(a.offset), deadline);
+          const { rows, refused } = await urlRows(site, onSite.slice(a.offset), deadline);
           const { counts, problems } = summarizeUrlScan(rows);
           const next = a.offset + rows.length;
           const left = onSite.length - next;
+          const why = stopNote(rows.length, left, refused, `call again with offset=${next}`);
           return {
             site, sitemap: a.sitemap, urlsInSitemap: all.length,
             ...(onSite.length !== all.length ? { skippedOtherHosts: all.length - onSite.length } : {}),
@@ -412,7 +427,7 @@ export function registerBingTools(server: McpServer) {
             scanned: { offset: a.offset, count: rows.length },
             nextOffset: left > 0 ? next : undefined,
             counts, problems,
-            note: `${left > 0 ? `${left} URLs not checked yet: Bing answers about 10 a minute, so call again with offset=${next} (a larger maxSeconds covers more per call). ` : ""}empty: Bing crawled the URL but its stored copy has no bytes. unknown: Bing has no record of it. notCrawled: discovered, not fetched yet.`,
+            note: `${why ? `${why} ` : ""}empty: Bing crawled the URL but its stored copy has no bytes. unknown: Bing has no record of it. notCrawled: discovered, not fetched yet.`,
           };
         }
         const urls = a.urls!;
@@ -420,7 +435,7 @@ export function registerBingTools(server: McpServer) {
         // the numbers from the page report instead (all the weeks Bing keeps, about 3 months).
         const pageRows = await bingCall<BingStatRow[]>("GetPageStats", { siteUrl: site }).catch(() => null);
         const traffic = pageRows ? new Map(aggregateBingStats(pageRows, "0000-01-01", "9999-12-31", "page").rows.map((r) => [r.page as string, r])) : null;
-        const rows = await urlRows(site, urls, deadline);
+        const { rows, refused } = await urlRows(site, urls, deadline);
         const notChecked = urls.slice(rows.length);
         return {
           site, ...(traffic ? { searchPeriod: "the weeks of page data Bing keeps (about 3 months)" } : {}),
@@ -429,7 +444,7 @@ export function registerBingTools(server: McpServer) {
             const t = traffic?.get(row.url);
             return { ...row, search: traffic ? { clicks: t?.clicks ?? 0, impressions: t?.impressions ?? 0, position: t?.position ?? null } : null };
           }),
-          ...(notChecked.length ? { notChecked, note: "Bing answers about 10 URLs a minute and the time budget ran out: call again with the notChecked URLs, or raise maxSeconds." } : {}),
+          ...(notChecked.length ? { notChecked, note: stopNote(rows.length, notChecked.length, refused, "call again with the notChecked URLs") } : {}),
         };
       } finally { stop(); }
     }),

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { aggregateBingStats, bingDate, bingErrorMessage, bingMs, bingTime, bingUrlState, decodeIssues, matchBingSite, summarizeCrawl, summarizeUrlScan, throttleWake } from "../../dist/tools/bing.js";
+import { aggregateBingStats, bingDate, bingErrorMessage, bingMs, bingTime, bingUrlState, decodeIssues, matchBingSite, stopNote, summarizeCrawl, summarizeUrlScan, throttleWake } from "../../dist/tools/bing.js";
 import { toolsetOf, TOOLSETS } from "../../dist/server.js";
 
 const d = (iso) => `/Date(${Date.parse(iso)})/`;
@@ -111,10 +111,17 @@ test("summarizeUrlScan counts every state and lists only the URLs that need atte
   assert.deepEqual(r.problems[1], { url: "https://example.com/b/", state: "unknown" }, "nulls are left out");
 });
 
-// Bing answers about ten URL lookups a minute; a refused lookup waits for the window, not a fixed back-off.
+// Bing rations URL lookups; a refused one waits for the minute to turn and is never retried every few seconds.
 test("throttleWake waits out the minute that began with the first answered lookup", () => {
   const start = 1_000_000;
   assert.equal(throttleWake(start + 5_000, start), start + 61_000, "ten quick answers, then the rest of the minute");
-  assert.equal(throttleWake(start + 58_000, start), start + 68_000, "never sooner than 10 s, so a refusal is not hammered");
-  assert.equal(throttleWake(start + 5_000, 0), start + 15_000, "window start unknown (refused on the first call): poll every 10 s");
+  assert.equal(throttleWake(start + 59_000, start), start + 64_000, "never an immediate retry");
+  assert.equal(throttleWake(start + 5_000, 0), start + 66_000, "window start unknown (refused on the first call): a full minute");
+});
+
+test("stopNote says why a lookup stopped short and what to do next", () => {
+  assert.equal(stopNote(20, 0, false, "x"), "", "everything checked: nothing to explain");
+  assert.match(stopNote(20, 91, false, "call again with offset=20"), /^91 URLs not checked yet\..*call again with offset=20 \(a larger maxSeconds/);
+  assert.match(stopNote(27, 84, true, "call again with offset=27"), /^Bing stopped answering after 27 URLs\..*Wait a while.*then call again with offset=27\.$/);
+  assert.match(stopNote(0, 172, true, "call again with offset=0"), /^Bing refused every lookup in this call\./, "an empty result is explained, not left looking like success");
 });

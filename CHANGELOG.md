@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-16
+
+### Fixed
+- `bing_url_info` stops at Bing's second refusal in a row instead of asking again every ten seconds for the rest of its time budget, and says why it stopped short. A call that checked nothing used to look like an empty result with `nextOffset: 0`.
+- Bing's limit on URL lookups is not what 0.19.0 described. The allowance belongs to the API key, not to a site: a scan of one site leaves lookups for another refused. And besides the ten a minute, Bing refuses for many minutes on end after a few dozen lookups in a short time, so a whole-sitemap check takes several spaced calls rather than one long one. The tool description and its notes now say so.
+
 ## [0.19.0] - 2026-12-16
 
 ### Added
@@ -14,7 +20,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 - `bing_url_info` reports a `state` per URL: `ok`, `empty` (crawled, but Bing's stored copy has no bytes), `notCrawled` or `unknown`.
-- Bing answers about ten URL lookups a minute per site and refuses the rest until the minute is over. `bing_url_info` now waits for that window instead of giving up after a short back-off, within a time budget (`maxSeconds`, 90 s by default, up to 14 minutes); what does not fit comes back as `notChecked` or `nextOffset`.
+- Bing answers about ten URL lookups a minute and refuses the rest until the minute is over. `bing_url_info` now waits for that window instead of giving up after a short back-off, within a time budget (`maxSeconds`, 90 s by default, up to 14 minutes); what does not fit comes back as `notChecked` or `nextOffset`. (See 0.19.1 for what else limits it.)
 - The hosted privacy page states that a failed call records an error category, and that error messages are not logged.
 
 ### Fixed
@@ -336,7 +342,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.16.0...v0.17.0
