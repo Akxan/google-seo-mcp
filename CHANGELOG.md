@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-16
+
 ### Added
 - **Bing Webmaster Tools, read-only (4 tools, `bing` toolset).** `bing_search_performance` gives Bing clicks, impressions, CTR and position by day (about a year kept), by query or by page (Bing's weekly rows for about the last 3 months, summed over the requested range with impression-weighted position), or the queries behind one URL. `bing_crawl_status` shows what Bingbot did over the last N days (pages crawled, HTTP outcomes, robots.txt blocks), pages in Bing's index and inbound links at both ends of the window, URLs with crawl issues, the sitemaps Bing knows with their status and last read, and the URL submission quota. `bing_url_info` says whether Bing has discovered each URL, when it found and last crawled it, and its Bing traffic. `bing_list_sites` lists the account's sites. Sites can be named the Search Console way (`example.com`, `sc-domain:example.com`, a www variant) and are matched to Bing's own form. Needs `BING_WEBMASTER_API_KEY` (Bing Webmaster Tools → Settings → API access; free, one key for every verified site). Uses the JSON endpoint of the Webmaster API, which still works after Bing retired the SOAP/XML one on 2026-08-31. Bing's per-URL traffic call answers 0/0 even for busy pages, so `bing_url_info` takes its numbers from the page report; the pages-for-one-query call returns nothing, so it is not offered; and Bing has no API for its AI Performance report.
 
@@ -317,6 +319,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
 [Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.16.0...HEAD
+[0.18.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.15.0...v0.15.1
