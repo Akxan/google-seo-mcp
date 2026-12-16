@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- `bing_url_info` no longer fails the whole batch when Bing answers one URL with an error (it returns `UnknownError` for some addresses); that URL carries its own `error`. All Bing calls back off and retry when Bing throttles (ErrorCode 4 or 5), which a 20-URL lookup could trip.
+
 ## [0.18.0] - 2026-12-16
 
 ### Added

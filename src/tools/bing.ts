@@ -33,17 +33,21 @@ async function bingCall<T>(method: string, params: Record<string, string | numbe
   url.searchParams.set("apikey", key);
   // The key travels in the query string, so keep it out of every message that could reach the client.
   const hide = (s: string) => s.split(key).join("***");
-  let res: Response;
-  try {
-    res = await fetchWithTimeout(url.toString(), { headers: { Accept: "application/json" } }, 30_000);
-  } catch (e) {
-    throw new Error(hide(`Bing Webmaster API ${method} could not be reached: ${(e as Error).message}`));
+  // Bing throttles per user and per host (ErrorCode 4/5) after a few dozen quick calls; back off and retry.
+  for (let attempt = 0; ; attempt++) {
+    let res: Response;
+    try {
+      res = await fetchWithTimeout(url.toString(), { headers: { Accept: "application/json" } }, 30_000);
+    } catch (e) {
+      throw new Error(hide(`Bing Webmaster API ${method} could not be reached: ${(e as Error).message}`));
+    }
+    const text = await res.text();
+    let body: { d?: T; ErrorCode?: number; Message?: string } | undefined;
+    try { body = JSON.parse(text); } catch { body = undefined; }
+    if (res.ok && !body?.ErrorCode) return (body && "d" in body ? body.d : body) as T;
+    if ((body?.ErrorCode === 4 || body?.ErrorCode === 5) && attempt < 3) { await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt)); continue; }
+    throw new Error(hide(bingErrorMessage(method, res.status, body, text)));
   }
-  const text = await res.text();
-  let body: { d?: T; ErrorCode?: number; Message?: string } | undefined;
-  try { body = JSON.parse(text); } catch { body = undefined; }
-  if (!res.ok || body?.ErrorCode) throw new Error(hide(bingErrorMessage(method, res.status, body, text)));
-  return (body && "d" in body ? body.d : body) as T;
 }
 
 /** "/Date(1789084800000)/" or "/Date(1789084800000-0700)/" → epoch ms; Bing's "never" (year 1) → null. */
@@ -300,10 +304,13 @@ export function registerBingTools(server: McpServer) {
       const pageRows = await bingCall<BingStatRow[]>("GetPageStats", { siteUrl: site }).catch(() => null);
       const traffic = pageRows ? new Map(aggregateBingStats(pageRows, "0000-01-01", "9999-12-31", "page").rows.map((r) => [r.page as string, r])) : null;
       const out = [];
-      // A few at a time keeps clear of Bing's per-user throttle.
-      for (let i = 0; i < a.urls.length; i += 4) {
-        out.push(...(await Promise.all(a.urls.slice(i, i + 4).map(async (url) => {
-          const info = await bingCall<Record<string, unknown>>("GetUrlInfo", { siteUrl: site, url });
+      // Two at a time keeps clear of Bing's per-host throttle (bingCall still backs off if it trips).
+      for (let i = 0; i < a.urls.length; i += 2) {
+        out.push(...(await Promise.all(a.urls.slice(i, i + 2).map(async (url) => {
+          // One bad URL (Bing answers some with ErrorCode 2) must not sink the others.
+          let info: Record<string, unknown>;
+          try { info = await bingCall<Record<string, unknown>>("GetUrlInfo", { siteUrl: site, url }); }
+          catch (e) { return { url, error: (e as Error).message }; }
           const t = traffic?.get(url);
           const discovered = bingTime(info?.DiscoveryDate);
           return {
