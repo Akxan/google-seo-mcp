@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { aggregateBingStats, bingDate, bingErrorMessage, bingMs, bingTime, decodeIssues, matchBingSite, summarizeCrawl } from "../../dist/tools/bing.js";
+import { aggregateBingStats, bingDate, bingErrorMessage, bingMs, bingTime, bingUrlState, decodeIssues, matchBingSite, summarizeCrawl, summarizeUrlScan, throttleWake } from "../../dist/tools/bing.js";
 import { toolsetOf, TOOLSETS } from "../../dist/server.js";
 
 const d = (iso) => `/Date(${Date.parse(iso)})/`;
@@ -78,4 +78,43 @@ test("bingErrorMessage turns Bing's error codes into next steps", () => {
 test("bing_ tools form their own toolset", () => {
   assert.equal(toolsetOf("bing_search_performance"), "bing");
   assert.ok(TOOLSETS.includes("bing"));
+});
+
+test("bingUrlState tells no-record, not-yet-crawled, empty copy and normal apart", () => {
+  const never = "/Date(-62135596800000)/";
+  const found = d("2026-03-03T00:00:00Z"), crawled = d("2026-11-01T00:00:00Z");
+  assert.equal(bingUrlState({ DiscoveryDate: never, LastCrawledDate: never, DocumentSize: 0 }), "unknown");
+  assert.equal(bingUrlState({ DiscoveryDate: found, LastCrawledDate: never, DocumentSize: 0 }), "notCrawled");
+  assert.equal(bingUrlState({ DiscoveryDate: found, LastCrawledDate: crawled, DocumentSize: 0 }), "empty");
+  assert.equal(bingUrlState({ DiscoveryDate: found, LastCrawledDate: crawled }), "empty", "a missing size is no content either");
+  assert.equal(bingUrlState({ DiscoveryDate: found, LastCrawledDate: crawled, DocumentSize: 339699 }), "ok");
+  // Bing returns some crawled URLs without a discovery date: the crawl decides.
+  assert.equal(bingUrlState({ DiscoveryDate: never, LastCrawledDate: crawled, DocumentSize: 4200 }), "ok");
+  assert.equal(bingUrlState({ DiscoveryDate: never, LastCrawledDate: crawled, DocumentSize: 0 }), "empty");
+  assert.equal(bingUrlState(null), "unknown");
+});
+
+test("summarizeUrlScan counts every state and lists only the URLs that need attention", () => {
+  const row = (url, state, extra = {}) => ({ url, state, known: state !== "unknown", discovered: state === "unknown" ? null : "2026-03-03T00:00:00Z", lastCrawled: null, anchors: 0, ...extra });
+  const r = summarizeUrlScan([
+    row("https://example.com/", "ok", { lastCrawled: "2026-12-12T00:00:00Z", documentSize: 5000 }),
+    row("https://example.com/a/", "empty", { lastCrawled: "2026-11-01T00:00:00Z", httpStatus: 200 }),
+    row("https://example.com/b/", "unknown"),
+    row("https://example.com/c/", "notCrawled"),
+    { url: "https://example.com/d/", error: "Bing Webmaster API GetUrlInfo failed (HTTP 400, ErrorCode 2): UnknownError" },
+  ]);
+  assert.deepEqual(r.counts, { ok: 1, empty: 1, notCrawled: 1, unknown: 1, error: 1 });
+  assert.deepEqual(r.problems.map((p) => [p.url, p.state]), [
+    ["https://example.com/a/", "empty"], ["https://example.com/b/", "unknown"], ["https://example.com/c/", "notCrawled"], ["https://example.com/d/", "error"],
+  ]);
+  assert.deepEqual(r.problems[0], { url: "https://example.com/a/", state: "empty", discovered: "2026-03-03T00:00:00Z", lastCrawled: "2026-11-01T00:00:00Z", httpStatus: 200 });
+  assert.deepEqual(r.problems[1], { url: "https://example.com/b/", state: "unknown" }, "nulls are left out");
+});
+
+// Bing answers about ten URL lookups a minute; a refused lookup waits for the window, not a fixed back-off.
+test("throttleWake waits out the minute that began with the first answered lookup", () => {
+  const start = 1_000_000;
+  assert.equal(throttleWake(start + 5_000, start), start + 61_000, "ten quick answers, then the rest of the minute");
+  assert.equal(throttleWake(start + 58_000, start), start + 68_000, "never sooner than 10 s, so a refusal is not hammered");
+  assert.equal(throttleWake(start + 5_000, 0), start + 15_000, "window start unknown (refused on the first call): poll every 10 s");
 });

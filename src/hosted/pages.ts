@@ -263,14 +263,14 @@ export function privacyPage(s: Shell, operator: { contact: string; host: string 
 <h2>隐私政策</h2><p class="muted small">适用于 ${esc(operator.host)} 上的托管服务。开源版本由你自己部署，不向我们发送任何数据。</p>
 <h3>我们收集什么</h3><p>用 Google 登录时，我们保存你的 Google 账号标识、邮箱、显示名和头像地址，以及一个 OAuth 刷新令牌（加密存储）。我们不保存密码。为你创建的 MCP 令牌只保存哈希值，明文只显示一次。</p>
 <h3>我们如何使用</h3><p>刷新令牌只用于在你的 AI 助手调用工具时代表你读取 Search Console 和 Google Analytics 4 数据。数据从 Google 取回后直接返回给你的助手，不在服务器上留存、不用于分析、不用于训练任何模型。</p>
-<h3>访问日志</h3><p>服务器记录每次调用的时间、工具名、客户端类型和耗时，用于排障和防滥用，不记录参数和返回内容，30 天后自动删除。</p>
+<h3>访问日志</h3><p>服务器记录每次调用的时间、工具名、客户端类型和耗时，调用失败时另记错误类别（例如「被限速」），用于排障和防滥用，不记录参数、返回内容和错误信息，30 天后自动删除。</p>
 <h3>第三方</h3><p>页面审计类工具会代表你访问你提供的公开网址、Google PageSpeed Insights、Chrome UX Report 和 Google Knowledge Graph 接口。我们不向任何第三方出售或共享你的数据。</p>
 <h3>保留与删除</h3><p>数据在你断开账号前一直保留。在控制台点「断开 Google 账号」会撤销 Google 授权并立即删除账号记录和全部令牌。你也可以在 <a href="https://myaccount.google.com/permissions">Google 账号权限页</a> 撤销授权。</p>
 <h3>联系方式</h3><p>${esc(operator.contact)}</p>` : `
 <h2>Privacy policy</h2><p class="muted small">Applies to the hosted service at ${esc(operator.host)}. The open-source server is self-hosted and sends nothing to us.</p>
 <h3>What we collect</h3><p>When you sign in with Google we store your Google account ID, email address, display name and avatar URL, plus an OAuth refresh token (encrypted at rest). We never see your password. MCP tokens we create for you are stored as hashes; the clear text is shown once.</p>
 <h3>How we use it</h3><p>The refresh token is used only to read Search Console and Google Analytics 4 data on your behalf when your AI assistant calls a tool. Results are returned straight to your assistant and are not retained, analysed or used to train any model.</p>
-<h3>Access logs</h3><p>The server logs the time, tool name, client type and duration of each call for troubleshooting and abuse prevention. Arguments and results are not logged. Logs are deleted after 30 days.</p>
+<h3>Access logs</h3><p>The server logs the time, tool name, client type and duration of each call, and for a call that fails the category of the error (for example "rate limited"), for troubleshooting and abuse prevention. Arguments, results and error messages are not logged. Logs are deleted after 30 days.</p>
 <h3>Third parties</h3><p>Audit tools fetch the public URLs you provide and call Google PageSpeed Insights, Chrome UX Report and Google Knowledge Graph on your behalf. We do not sell or share your data with anyone.</p>
 <h3>Retention and deletion</h3><p>Data is kept until you disconnect. "Disconnect Google account" in the dashboard revokes the Google grant and deletes your record and all tokens immediately. You can also revoke access at <a href="https://myaccount.google.com/permissions">your Google account permissions</a>.</p>
 <h3>Contact</h3><p>${esc(operator.contact)}</p>`;

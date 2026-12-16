@@ -160,3 +160,63 @@ test("compactSchema trims the advertised JSON Schema but keeps zod's validation 
   const obj = z.object({ a: z.string() });
   assert.equal(asObjectSchema(obj), obj);
 });
+
+// Read failures used to leave no trace (the proxy logs HTTP 200), so a broken integration went unnoticed for weeks.
+test("errorKind names the class of a failure", async () => {
+  const { errorKind } = await import("../../dist/server.js");
+  assert.equal(errorKind("invalid_grant | Token has been expired or revoked\nHint: re-run npm run auth"), "auth_expired");
+  assert.equal(errorKind("Bing is throttling requests (ErrorCode 4); wait a minute and try again."), "rate_limited");
+  assert.equal(errorKind("HTTP 429 | RESOURCE_EXHAUSTED | Quota exceeded"), "rate_limited");
+  assert.equal(errorKind("Bing Webmaster API key missing. Set BING_WEBMASTER_API_KEY"), "not_configured");
+  assert.equal(errorKind('src/a.md: edit #1 not applied, find string not found: "x"'), "edit_mismatch");
+  assert.equal(errorKind("HTTP 403 | PERMISSION_DENIED | User does not have sufficient permission\nHint: quota is fine"), "forbidden", "the hint is not part of the error");
+  assert.equal(errorKind("This Bing account has no access to that site (NotAuthorized)."), "forbidden");
+  assert.equal(errorKind("src/x.astro not found on 'main'"), "not_found");
+  assert.equal(errorKind("HTTP 503 | backend error"), "upstream_error");
+  assert.equal(errorKind("fetch failed for https://example.com/: getaddrinfo ENOTFOUND example.com"), "network");
+  assert.equal(errorKind("The operation timed out after 20000 ms"), "timeout");
+  assert.equal(errorKind("HTTP 400 | INVALID_ARGUMENT | bad dimension"), "bad_request");
+  assert.equal(errorKind("something nobody expected"), "other");
+});
+
+test("redactError keeps the shape of an error and drops what it quotes", async () => {
+  const { redactError } = await import("../../dist/server.js");
+  assert.equal(redactError('src/a.md: edit #2 not applied, find string not found: "<p>SECRET \\"quoted\\" body</p>"'), 'src/a.md: edit #2 not applied, find string not found: "…"');
+  assert.equal(redactError("HTTP 403 | User does not have permission for site 'https://example.com/'.\nHint: add the account"), "HTTP 403 | User does not have permission for site '…'.");
+  assert.equal(redactError("it doesn't match and can't be read"), "it doesn't match and can't be read", "apostrophes are not quotes");
+  assert.equal(redactError("fetch failed for https://example.com/p?token=abc&x=1: reset"), "fetch failed for https://example.com/p?… reset");
+  assert.equal(redactError('value was "cut off before the closing quote'), "value was …", "an open quote takes the rest of the line with it");
+  assert.equal(redactError("\n\nfirst real line\nsecond line with DETAILS"), "first real line");
+  const long = redactError("x".repeat(500));
+  assert.equal(long.length, 160);
+  assert.ok(long.endsWith("…"));
+  assert.equal(redactError(""), "");
+});
+
+test("auditEntry: writes always, failures with their class, hosted users without message or arguments", async () => {
+  const { auditEntry } = await import("../../dist/server.js");
+  const at = "2026-12-16T10:00:00.000Z";
+  const base = { ms: 12, client: "claude-code/2", at };
+  // A successful write: unchanged from before.
+  assert.deepEqual(auditEntry({ ...base, tool: "wp_update_seo", write: true, ok: true, args: { site: "blog", id: 5, title: "SECRET" } }),
+    { audit: "write", at, tool: "wp_update_seo", ok: true, ms: 12, client: "claude-code/2", args: { site: "blog", id: 5 } });
+  // A failed write now says why.
+  const w = auditEntry({ ...base, tool: "github_commit_files", write: true, ok: false, args: { repo: "octocat/my-site", files: [{ path: "a.md", content: "BODY" }] }, errorText: 'a.md: edit #1 not applied, find string not found: "BODY"' });
+  assert.equal(w.kind, "edit_mismatch");
+  assert.equal(w.error, 'a.md: edit #1 not applied, find string not found: "…"');
+  assert.deepEqual(w.args, { repo: "octocat/my-site", files: ["a.md"] });
+  assert.ok(!JSON.stringify(w).includes("BODY"));
+  // A failed read by the operator: class, redacted message, identifiers.
+  const r = auditEntry({ ...base, tool: "bing_url_info", write: false, ok: false, args: { siteUrl: "example.com", urls: ["https://example.com/a"] }, errorText: "Bing is throttling requests (ErrorCode 5); wait a minute and try again." });
+  assert.deepEqual(r, { audit: "error", at, tool: "bing_url_info", ok: false, ms: 12, client: "claude-code/2", kind: "rate_limited", error: "Bing is throttling requests (ErrorCode 5); wait a minute and try again.", args: { siteUrl: "example.com", urls: ["https://example.com/a"] } });
+  // A hosted user's failed read: what /privacy states and nothing more.
+  const h = auditEntry({ ...base, tool: "gsc_search_analytics", write: false, ok: false, who: "user-1", args: { siteUrl: "sc-domain:example.org" }, errorText: "HTTP 403 | PERMISSION_DENIED | no access to 'sc-domain:example.org'" });
+  assert.deepEqual(h, { audit: "error", at, tool: "gsc_search_analytics", ok: false, ms: 12, client: "claude-code/2", who: "user-1", kind: "forbidden" });
+});
+
+test("bing_submit_sitemap is a write tool that can be repeated safely", () => {
+  assert.equal(isWriteTool("bing_submit_sitemap"), true);
+  assert.equal(isWriteTool("bing_url_info"), false);
+  const a = inferAnnotations("bing_submit_sitemap");
+  assert.deepEqual([a.readOnlyHint, a.destructiveHint, a.idempotentHint], [false, false, true]);
+});

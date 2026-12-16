@@ -4,8 +4,23 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-16
+
+### Added
+- **Failed calls are logged.** Every tool call that fails now leaves one line on stderr and in `audit.log`, read tools included: tool, duration, client, the class of the error (`rate_limited`, `auth_expired`, `not_configured`, `edit_mismatch`, `not_found`, `forbidden`, `timeout`, `network`…), the first line of the message with quoted text removed and URLs stripped of their query string, and the identifiers of the arguments. Until now a failing read tool left no trace anywhere (the reverse proxy logs HTTP 200 for a tool error), so an integration could stay broken for weeks without anyone noticing; a failed write was logged, but without the reason. A hosted user's failed call records the error class only, never the message or the arguments.
+- `bing_submit_sitemap`: submit or resubmit a sitemap to Bing Webmaster Tools, with `dryRun`. Resubmitting queues a sitemap for another read when Bing has not fetched it for a long time (see `lastRead` in `bing_crawl_status`). The sitemap is fetched first and refused if it does not load, and a sitemap on another host than the site is rejected before Bing sees it.
+- `bing_url_info` takes a `sitemap` instead of `urls` and checks every URL in it, returning counts per state and only the URLs that need attention, with `offset` / `nextOffset` to continue. This replaces checking a site 20 hand-picked URLs at a time.
+- `github_get_file` takes `paths` to read up to 20 files in one call. The files share the reply equally, a file that cannot be read carries its own `error` instead of failing the call, and `find` searches all of them. In production four out of five file reads were followed by another within ten seconds.
+
+### Changed
+- `bing_url_info` reports a `state` per URL: `ok`, `empty` (crawled, but Bing's stored copy has no bytes), `notCrawled` or `unknown`.
+- Bing answers about ten URL lookups a minute per site and refuses the rest until the minute is over. `bing_url_info` now waits for that window instead of giving up after a short back-off, within a time budget (`maxSeconds`, 90 s by default, up to 14 minutes); what does not fit comes back as `notChecked` or `nextOffset`.
+- The hosted privacy page states that a failed call records an error category, and that error messages are not logged.
+
 ### Fixed
-- `bing_url_info` no longer fails the whole batch when Bing answers one URL with an error (it returns `UnknownError` for some addresses); that URL carries its own `error`. All Bing calls back off and retry when Bing throttles (ErrorCode 4 or 5), which a 20-URL lookup could trip.
+- `bing_url_info` no longer fails the whole batch when Bing answers one URL with an error (it returns `UnknownError` for some addresses); that URL carries its own `error`. Other Bing calls back off and retry when Bing throttles (ErrorCode 4 or 5).
+- `bing_url_info` reported `known: false` for a URL Bing had crawled when Bing returned no discovery date for it; the crawl date now decides.
+- A lookup of more than ten URLs returned throttling errors for the ones past Bing's per-minute limit.
 
 ## [0.18.0] - 2026-12-16
 
@@ -321,7 +336,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.15.1...v0.16.0

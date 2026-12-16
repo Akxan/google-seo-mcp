@@ -1,13 +1,14 @@
 /**
- * Bing Webmaster Tools (read-only), over the JSON endpoint of the Webmaster API with an API key.
- * One key covers every site verified in the Bing account; sites can be named the way Search Console
- * names them (sc-domain:example.com) and are matched to Bing's own URL form.
+ * Bing Webmaster Tools over the JSON endpoint of the Webmaster API with an API key: read-only
+ * reports plus sitemap submission. One key covers every site verified in the Bing account; sites can
+ * be named the way Search Console names them (sc-domain:example.com) and are matched to Bing's own
+ * URL form.
  */
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { envValue } from "../env.js";
-import { resolveDate, round, tool } from "../util.js";
-import { fetchWithTimeout } from "./web.js";
+import { heartbeat, resolveDate, round, tool } from "../util.js";
+import { collectSitemapUrls, fetchWithTimeout } from "./web.js";
 
 const API = "https://ssl.bing.com/webmaster/api.svc/json/";
 const KEY_HELP = "Set BING_WEBMASTER_API_KEY: Bing Webmaster Tools → Settings (gear, top right) → API access → API Key → Generate. One key covers every site verified in that Bing account.";
@@ -25,7 +26,10 @@ export function bingErrorMessage(method: string, status: number, body: { ErrorCo
   return `Bing Webmaster API ${method} failed (HTTP ${status}${code !== undefined ? `, ErrorCode ${code}` : ""}): ${detail}`;
 }
 
-async function bingCall<T>(method: string, params: Record<string, string | number> = {}): Promise<T> {
+/** Bing refused the call for now (ErrorCode 4 or 5); the same call works once its window reopens. */
+class BingThrottled extends Error {}
+
+async function bingCall<T>(method: string, params: Record<string, string | number> = {}, post?: Record<string, unknown>, opts: { retryThrottle?: boolean } = {}): Promise<T> {
   const key = envValue("BING_WEBMASTER_API_KEY");
   if (!key) throw new Error(`Bing Webmaster API key missing. ${KEY_HELP}`);
   const url = new URL(method, API);
@@ -37,7 +41,9 @@ async function bingCall<T>(method: string, params: Record<string, string | numbe
   for (let attempt = 0; ; attempt++) {
     let res: Response;
     try {
-      res = await fetchWithTimeout(url.toString(), { headers: { Accept: "application/json" } }, 30_000);
+      res = await fetchWithTimeout(url.toString(), post
+        ? { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(post) }
+        : { headers: { Accept: "application/json" } }, 30_000);
     } catch (e) {
       throw new Error(hide(`Bing Webmaster API ${method} could not be reached: ${(e as Error).message}`));
     }
@@ -45,8 +51,10 @@ async function bingCall<T>(method: string, params: Record<string, string | numbe
     let body: { d?: T; ErrorCode?: number; Message?: string } | undefined;
     try { body = JSON.parse(text); } catch { body = undefined; }
     if (res.ok && !body?.ErrorCode) return (body && "d" in body ? body.d : body) as T;
-    if ((body?.ErrorCode === 4 || body?.ErrorCode === 5) && attempt < 3) { await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt)); continue; }
-    throw new Error(hide(bingErrorMessage(method, res.status, body, text)));
+    const throttled = body?.ErrorCode === 4 || body?.ErrorCode === 5;
+    if (throttled && opts.retryThrottle !== false && attempt < 3) { await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt)); continue; }
+    const message = hide(bingErrorMessage(method, res.status, body, text));
+    throw throttled ? new BingThrottled(message) : new Error(message);
   }
 }
 
@@ -181,6 +189,86 @@ export function decodeIssues(v: unknown): string[] {
   return ISSUE_FLAGS.filter(([bit]) => (v & bit) !== 0).map(([, name]) => name);
 }
 
+export type BingUrlState = "unknown" | "notCrawled" | "empty" | "ok";
+
+/**
+ * What Bing holds for one URL, from GetUrlInfo. 'empty' was crawled but the stored copy has no bytes
+ * (Bing's "View indexed page" shows it blank); 'notCrawled' is discovered but not fetched yet;
+ * 'unknown' has neither date (Bing writes year 1 for "never"). The crawl date decides first: Bing
+ * returns some crawled URLs without a discovery date. Pure, for tests.
+ */
+export function bingUrlState(info: Record<string, unknown> | null | undefined): BingUrlState {
+  if (bingMs(info?.LastCrawledDate)) return typeof info?.DocumentSize === "number" && info.DocumentSize > 0 ? "ok" : "empty";
+  return bingMs(info?.DiscoveryDate) ? "notCrawled" : "unknown";
+}
+
+type UrlRow = { url: string; error: string } | { url: string; state: BingUrlState; known: boolean; discovered: string | null; lastCrawled: string | null; httpStatus?: number; documentSize?: number; anchors: number; childUrls?: number };
+
+/**
+ * Bing answers about ten GetUrlInfo calls a minute per site, then ErrorCode 5 until a minute after
+ * the first of them (measured 2026-12: ten answers, refusals up to second 60, ten more). The short
+ * back-off in bingCall cannot outlast that, so URL lookups wait for the window themselves.
+ */
+const URL_INFO_WINDOW_MS = 61_000;
+
+/** When to try again after a refusal: once the window that began at windowStart is over, or in 10 s when its start is unknown. Pure, for tests. */
+export function throttleWake(now: number, windowStart: number): number {
+  return Math.max(now + 10_000, windowStart ? windowStart + URL_INFO_WINDOW_MS : 0);
+}
+
+/**
+ * Status of each URL in order, waiting out Bing's per-minute limit, until the deadline. Returns fewer
+ * rows than URLs when time runs out (the caller reports the rest as not checked). A URL Bing answers
+ * with a real error (ErrorCode 2 for some) gets its own error instead of sinking the batch.
+ */
+async function urlRows(site: string, urls: string[], deadline: number): Promise<UrlRow[]> {
+  const rows: UrlRow[] = [];
+  let windowStart = 0;
+  for (const url of urls) {
+    for (;;) {
+      try {
+        const info = await bingCall<Record<string, unknown>>("GetUrlInfo", { siteUrl: site, url }, undefined, { retryThrottle: false });
+        windowStart ||= Date.now();
+        const state = bingUrlState(info);
+        rows.push({
+          url, state,
+          known: state !== "unknown",
+          discovered: bingTime(info?.DiscoveryDate),
+          lastCrawled: bingTime(info?.LastCrawledDate),
+          httpStatus: (info?.HttpStatus as number) || undefined,
+          documentSize: (info?.DocumentSize as number) || undefined,
+          anchors: (info?.AnchorCount as number) || 0,
+          childUrls: (info?.TotalChildUrlCount as number) || undefined,
+        });
+        break;
+      } catch (e) {
+        if (!(e instanceof BingThrottled)) { rows.push({ url, error: (e as Error).message }); break; }
+        const wake = throttleWake(Date.now(), windowStart);
+        if (wake >= deadline) return rows;
+        await sleep(wake - Date.now());
+        windowStart = 0;
+      }
+    }
+  }
+  return rows;
+}
+
+/** Counts per state plus only the rows that need attention, for a sitemap-wide scan. Pure, for tests. */
+export function summarizeUrlScan(rows: UrlRow[]) {
+  const counts = { ok: 0, empty: 0, notCrawled: 0, unknown: 0, error: 0 };
+  const problems: Record<string, unknown>[] = [];
+  for (const r of rows) {
+    if ("error" in r) { counts.error++; problems.push({ url: r.url, state: "error", error: r.error }); continue; }
+    counts[r.state]++;
+    if (r.state !== "ok") problems.push({ url: r.url, state: r.state, ...(r.discovered ? { discovered: r.discovered } : {}), ...(r.lastCrawled ? { lastCrawled: r.lastCrawled } : {}), ...(r.httpStatus ? { httpStatus: r.httpStatus } : {}) });
+  }
+  return { counts, problems };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const feedRow = (f: Record<string, unknown>) => ({ url: f.Url, type: f.Type, status: f.Status, urlCount: f.UrlCount, submitted: bingTime(f.Submitted), lastRead: bingTime(f.LastCrawled) });
+const sameUrl = (a: unknown, b: string) => { try { return new URL(String(a)).href === new URL(b).href; } catch { return false; } };
+
 const siteParam = z.string().describe("Site, e.g. 'example.com', 'https://www.example.com/' or 'sc-domain:example.com' (matched to the Bing site; see bing_list_sites).");
 const dateParam = (what: string) => z.string().describe(`${what}: YYYY-MM-DD, today, yesterday or NdaysAgo.`);
 
@@ -253,7 +341,7 @@ export function registerBingTools(server: McpServer) {
     "bing_crawl_status",
     {
       title: "Bing crawl and index status",
-      description: "How Bingbot sees a site: pages crawled and HTTP outcomes over the last N days, pages in Bing's index and inbound links (start vs end), URLs with crawl issues, sitemaps Bing knows with status, URL count and last read, the top pages by inbound links, and the URL submission quota. To notify Bing of changed URLs use indexnow_submit.",
+      description: "How Bingbot sees a site: pages crawled and HTTP outcomes over the last N days, pages in Bing's index and inbound links (start vs end), URLs with crawl issues, sitemaps Bing knows with status, URL count and last read, the top pages by inbound links, and the URL submission quota. A sitemap with an old lastRead: bing_submit_sitemap. Changed URLs: indexnow_submit.",
       inputSchema: {
         siteUrl: siteParam,
         days: z.number().int().min(1).max(180).default(30).describe("Look-back window for the crawl statistics."),
@@ -280,7 +368,7 @@ export function registerBingTools(server: McpServer) {
         site,
         crawl: summarizeCrawl(crawl ?? [], start, end),
         crawlIssues: { count: issueRows.length, urls: issueRows.slice(0, 100) },
-        sitemaps: (feeds ?? []).map((f) => ({ url: f.Url, type: f.Type, status: f.Status, urlCount: f.UrlCount, submitted: bingTime(f.Submitted), lastRead: bingTime(f.LastCrawled) })),
+        sitemaps: (feeds ?? []).map(feedRow),
         inboundLinksByPage: links ? { pagesOfResults: links.TotalPages ?? 0, top: (links.Links ?? []).slice(0, 20).map((l) => ({ url: l.Url, links: l.Count })) } : null,
         urlSubmissionQuota: quota ? { daily: quota.DailyQuota, monthly: quota.MonthlyQuota } : null,
       };
@@ -291,42 +379,95 @@ export function registerBingTools(server: McpServer) {
     "bing_url_info",
     {
       title: "Bing URL status",
-      description: "What Bing knows about specific URLs: whether it has discovered them, when it first found and last crawled each, size, anchors pointing at it, and their Bing clicks and impressions over the roughly 3 months of page data Bing keeps. known=false means Bing has never seen the URL (submit it with indexnow_submit).",
+      description: "What Bing knows about URLs. With urls: per URL its state (ok, empty = crawled but the stored copy has no bytes, notCrawled, unknown = no record), when Bing found and last crawled it, size, anchors, and its Bing clicks and impressions over the roughly 3 months of page data Bing keeps. With sitemap: checks every URL in a sitemap and returns counts per state plus only the problem URLs. Bing answers about 10 URLs a minute, so a call covers what fits in maxSeconds and returns nextOffset for the rest. Push empty or unknown URLs with indexnow_submit.",
       inputSchema: {
         siteUrl: siteParam,
-        urls: z.array(z.string().url()).min(1).max(20).describe("Full URLs on that site."),
+        urls: z.array(z.string().url()).min(1).max(20).optional().describe("Full URLs on that site."),
+        sitemap: z.string().url().optional().describe("Instead of urls: a sitemap (index or file) whose URLs are all checked."),
+        offset: z.number().int().min(0).default(0).describe("Sitemap scan: URL to start at (the nextOffset of the previous reply)."),
+        maxSeconds: z.number().int().min(20).max(840).default(90).describe("Time budget. About 10 URLs fit per minute (20 in the default 90 s); raise it to cover more of a sitemap in one call if the client waits that long."),
+      },
+    },
+    tool(async (a, extra) => {
+      if (Boolean(a.urls?.length) === Boolean(a.sitemap)) throw new Error("Give either urls or sitemap.");
+      const deadline = Date.now() + a.maxSeconds * 1000;
+      const site = await resolveSite(a.siteUrl);
+      const stop = heartbeat(extra, "Asking Bing about each URL (about 10 a minute)");
+      try {
+        if (a.sitemap) {
+          const sm = await collectSitemapUrls(a.sitemap, { maxUrls: 5000 });
+          const all = [...new Set(sm.urls.map((u) => u.loc))];
+          const failed = sm.sitemaps.filter((x) => x.type === "error");
+          if (!all.length) throw new Error(`No URLs found in ${a.sitemap}${failed.length ? ` (${failed[0].error})` : ""}.`);
+          const host = siteKey(site)!.host;
+          const onSite = all.filter((u) => siteKey(u)?.host === host);
+          const rows = await urlRows(site, onSite.slice(a.offset), deadline);
+          const { counts, problems } = summarizeUrlScan(rows);
+          const next = a.offset + rows.length;
+          const left = onSite.length - next;
+          return {
+            site, sitemap: a.sitemap, urlsInSitemap: all.length,
+            ...(onSite.length !== all.length ? { skippedOtherHosts: all.length - onSite.length } : {}),
+            ...(failed.length ? { sitemapErrors: failed.map((x) => ({ url: x.url, error: x.error })) } : {}),
+            scanned: { offset: a.offset, count: rows.length },
+            nextOffset: left > 0 ? next : undefined,
+            counts, problems,
+            note: `${left > 0 ? `${left} URLs not checked yet: Bing answers about 10 a minute, so call again with offset=${next} (a larger maxSeconds covers more per call). ` : ""}empty: Bing crawled the URL but its stored copy has no bytes. unknown: Bing has no record of it. notCrawled: discovered, not fetched yet.`,
+          };
+        }
+        const urls = a.urls!;
+        // Bing's per-URL traffic call answers 0/0 even for pages with hundreds of impressions, so take
+        // the numbers from the page report instead (all the weeks Bing keeps, about 3 months).
+        const pageRows = await bingCall<BingStatRow[]>("GetPageStats", { siteUrl: site }).catch(() => null);
+        const traffic = pageRows ? new Map(aggregateBingStats(pageRows, "0000-01-01", "9999-12-31", "page").rows.map((r) => [r.page as string, r])) : null;
+        const rows = await urlRows(site, urls, deadline);
+        const notChecked = urls.slice(rows.length);
+        return {
+          site, ...(traffic ? { searchPeriod: "the weeks of page data Bing keeps (about 3 months)" } : {}),
+          urls: rows.map((row) => {
+            if ("error" in row) return row;
+            const t = traffic?.get(row.url);
+            return { ...row, search: traffic ? { clicks: t?.clicks ?? 0, impressions: t?.impressions ?? 0, position: t?.position ?? null } : null };
+          }),
+          ...(notChecked.length ? { notChecked, note: "Bing answers about 10 URLs a minute and the time budget ran out: call again with the notChecked URLs, or raise maxSeconds." } : {}),
+        };
+      } finally { stop(); }
+    }),
+  );
+
+  server.registerTool(
+    "bing_submit_sitemap",
+    {
+      title: "Submit a sitemap to Bing",
+      description: "Submit or resubmit a sitemap (or RSS/Atom feed) to Bing Webmaster Tools. Resubmitting makes Bing read again a sitemap it stopped fetching (an old lastRead in bing_crawl_status). For Google use gsc_submit_sitemap; to push individual changed URLs use indexnow_submit.",
+      inputSchema: {
+        siteUrl: siteParam,
+        sitemapUrl: z.string().url().describe("Full sitemap URL on that site, e.g. 'https://example.com/sitemap-index.xml'."),
+        dryRun: z.boolean().default(false).describe("Report what Bing has for this sitemap and what would be sent, without submitting."),
       },
     },
     tool(async (a) => {
       const site = await resolveSite(a.siteUrl);
-      // Bing's per-URL traffic call answers 0/0 even for pages with hundreds of impressions, so take
-      // the numbers from the page report instead (all the weeks Bing keeps, about 3 months).
-      const pageRows = await bingCall<BingStatRow[]>("GetPageStats", { siteUrl: site }).catch(() => null);
-      const traffic = pageRows ? new Map(aggregateBingStats(pageRows, "0000-01-01", "9999-12-31", "page").rows.map((r) => [r.page as string, r])) : null;
-      const out = [];
-      // Two at a time keeps clear of Bing's per-host throttle (bingCall still backs off if it trips).
-      for (let i = 0; i < a.urls.length; i += 2) {
-        out.push(...(await Promise.all(a.urls.slice(i, i + 2).map(async (url) => {
-          // One bad URL (Bing answers some with ErrorCode 2) must not sink the others.
-          let info: Record<string, unknown>;
-          try { info = await bingCall<Record<string, unknown>>("GetUrlInfo", { siteUrl: site, url }); }
-          catch (e) { return { url, error: (e as Error).message }; }
-          const t = traffic?.get(url);
-          const discovered = bingTime(info?.DiscoveryDate);
-          return {
-            url,
-            known: Boolean(discovered),
-            discovered,
-            lastCrawled: bingTime(info?.LastCrawledDate),
-            httpStatus: (info?.HttpStatus as number) || undefined,
-            documentSize: (info?.DocumentSize as number) || undefined,
-            anchors: (info?.AnchorCount as number) || 0,
-            childUrls: (info?.TotalChildUrlCount as number) || undefined,
-            search: traffic ? { clicks: t?.clicks ?? 0, impressions: t?.impressions ?? 0, position: t?.position ?? null } : null,
-          };
-        }))));
+      if (siteKey(a.sitemapUrl)?.host !== siteKey(site)!.host) throw new Error(`${a.sitemapUrl} is not on ${site}; Bing only accepts a sitemap hosted on the site it is submitted for.`);
+      const feeds = async () => (await bingCall<Record<string, unknown>[]>("GetFeeds", { siteUrl: site })) ?? [];
+      const before = await feeds();
+      const current = before.find((f) => sameUrl(f.Url, a.sitemapUrl));
+      // A sitemap that does not load would be registered all the same and then sit there as an error.
+      const res = await fetchWithTimeout(a.sitemapUrl, {}, 20_000, { maxBytes: 20_000_000 });
+      await res.arrayBuffer().catch(() => undefined);
+      if (!res.ok) throw new Error(`${a.sitemapUrl} answers HTTP ${res.status}; fix the sitemap before submitting it to Bing.`);
+      if (a.dryRun) {
+        return { site, sitemapUrl: a.sitemapUrl, dryRun: true, action: current ? "would resubmit" : "would submit (new to Bing)", current: current ? feedRow(current) : null, knownSitemaps: before.map((f) => f.Url) };
       }
-      return { site, ...(traffic ? { searchPeriod: "the weeks of page data Bing keeps (about 3 months)" } : {}), urls: out };
+      await bingCall("SubmitFeed", {}, { siteUrl: site, feedUrl: a.sitemapUrl });
+      const now = (await feeds()).find((f) => sameUrl(f.Url, a.sitemapUrl));
+      return {
+        site, sitemapUrl: a.sitemapUrl,
+        action: current ? "resubmitted" : "submitted",
+        before: current ? feedRow(current) : null,
+        now: now ? feedRow(now) : null,
+        note: "Bing reads a submitted sitemap within hours to a few days; check lastRead with bing_crawl_status.",
+      };
     }),
   );
 }

@@ -369,6 +369,14 @@ export function sliceUtf8Fitting(buf: Buffer, offset: number, maxBytes: number, 
   return s;
 }
 
+/** Most files github_get_file reads in one call. */
+export const MAX_FILES_PER_READ = 20;
+
+/** Characters of content each of n files may take so that all of them fit one reply; never below what makes a file worth returning. Pure, for tests. */
+export function perFileChars(n: number, total: number): number {
+  return Math.max(2000, Math.floor(total / Math.max(1, n)) - 300);
+}
+
 export interface FindOptions { regex?: boolean; ignoreCase?: boolean; context?: number; maxMatches?: number; timeoutMs?: number }
 export interface FindMatch { line: number; byteOffset: number; excerpt: string }
 
@@ -606,45 +614,68 @@ export function registerGitHubTools(server: McpServer) {
   server.registerTool(
     "github_get_file",
     {
-      title: "Read a file from GitHub",
+      title: "Read files from GitHub",
       description:
-        "Read a text file from a repository branch. Returns content, sha, size and the file's URL. Files of any size are readable (the blob API is used past GitHub's 1 MB contents limit), but only maxBytes are returned per call: page through a large content bundle with the nextOffset of a truncated reply, or change it in place with github_commit_files edits instead of reading it whole. With find it greps the whole file instead and returns only matching lines, which also works where github_search_code finds nothing. Binary files are refused.",
+        "Read text files from a repository branch: one with path, or up to 20 in one call with paths (each gets an equal share of the reply, with its own error if it cannot be read). Returns content, sha and size. Files of any size are readable (the blob API is used past GitHub's 1 MB contents limit), but only maxBytes are returned per file: page through a large one with the nextOffset of a truncated reply, or change it in place with github_commit_files edits instead of reading it whole. With find it greps the whole file instead and returns only matching lines, which also works where github_search_code finds nothing. Binary files are refused.",
       inputSchema: {
         repo: repoParam,
-        path: z.string().describe("Path inside the repository, e.g. 'src/pages/index.astro'."),
+        path: z.string().optional().describe("Path inside the repository, e.g. 'src/pages/index.astro'."),
+        paths: z.array(z.string()).min(1).max(MAX_FILES_PER_READ).optional().describe("Several paths to read in one call instead of path."),
         ref: z.string().optional().describe("Branch, tag or commit; defaults to the default branch."),
-        maxBytes: z.number().int().min(1000).max(300_000).default(100_000).describe("Most bytes of file content to return in one call, so a huge file cannot flood the answer. Above ~100 KB the server's own result cap may trim the reply further."),
-        offset: z.number().int().min(0).default(0).describe("Byte offset to start at (use the nextOffset of a truncated reply). Never splits a UTF-8 character."),
+        maxBytes: z.number().int().min(1000).max(300_000).default(100_000).describe("Most bytes of file content to return per file, so a huge file cannot flood the answer. Above ~100 KB in total the server's own result cap trims the reply further."),
+        offset: z.number().int().min(0).default(0).describe("Byte offset to start at (use the nextOffset of a truncated reply). Never splits a UTF-8 character. Single path only."),
         find: z.string().min(1).optional().describe("Search the whole file for this text; returns matches (line, byteOffset usable as offset, excerpt) instead of content."),
         regex: z.boolean().default(false).describe("find is a JavaScript regex (^ and $ match per line)."),
         ignoreCase: z.boolean().default(false),
         context: z.number().int().min(0).max(10).default(2).describe("Lines shown around each match."),
-        maxMatches: z.number().int().min(1).max(100).default(20),
+        maxMatches: z.number().int().min(1).max(100).default(20).describe("Most matches per file."),
       },
     },
     tool(async (a) => {
-      const path = a.path.replace(/^\//, "");
+      const paths = [...new Set([...(a.path ? [a.path] : []), ...(a.paths ?? [])].map((p) => p.replace(/^\//, "")).filter(Boolean))];
+      if (!paths.length) throw new Error("Give path or paths.");
+      if (paths.length > MAX_FILES_PER_READ) throw new Error(`At most ${MAX_FILES_PER_READ} files per call.`);
+      const many = paths.length > 1;
+      if (many && a.offset) throw new Error("offset pages through one file: use it with a single path.");
       const ref = a.ref ?? (await gh<{ default_branch: string }>(`/repos/${a.repo}`)).default_branch;
-      const file = await readRepoFile(a.repo, path, ref);
-      if (!file) throw new Error(`${path} not found on '${ref}' (or it is a directory: use github_list_dir).`);
-      if (file.text === null) throw new Error(`${path} is binary (${file.bytes} bytes); this tool returns text only.`);
-      if (a.find !== undefined) {
-        const r = findInText(file.text, a.find, { regex: a.regex, ignoreCase: a.ignoreCase, context: a.context, maxMatches: a.maxMatches });
+      // Leave room for the reply's other fields under the server-wide result cap; several files share it equally.
+      const charBudget = perFileChars(paths.length, MAX_RESULT_CHARS - 4000);
+      const readOne = async (path: string) => {
+        const file = await readRepoFile(a.repo, path, ref);
+        if (!file) throw new Error(`${path} not found on '${ref}' (or it is a directory: use github_list_dir).`);
+        if (file.text === null) throw new Error(`${path} is binary (${file.bytes} bytes); this tool returns text only.`);
+        if (a.find !== undefined) {
+          const r = findInText(file.text, a.find, { regex: a.regex, ignoreCase: a.ignoreCase, context: a.context, maxMatches: a.maxMatches });
+          return {
+            path, sha: file.sha, size: file.bytes, ...(many ? {} : { url: file.url }),
+            find: many ? undefined : a.find, totalMatches: r.totalMatches, truncated: r.truncated || undefined,
+            note: many ? undefined : !r.totalMatches ? "No match anywhere in the file." : `${r.truncated ? `First ${r.matches.length} of ${r.totalMatches} matches. ` : ""}Read around a match with offset=<its byteOffset>.`,
+            matches: r.matches,
+          };
+        }
+        const { text, start, end, truncated } = sliceUtf8Fitting(file.buf, many ? 0 : a.offset, a.maxBytes, charBudget);
         return {
-          repo: a.repo, path, ref, sha: file.sha, size: file.bytes, url: file.url,
-          find: a.find, totalMatches: r.totalMatches, truncated: r.truncated || undefined,
-          note: !r.totalMatches ? "No match anywhere in the file." : `${r.truncated ? `First ${r.matches.length} of ${r.totalMatches} matches. ` : ""}Read around a match with offset=<its byteOffset>.`,
-          matches: r.matches,
+          path, sha: file.sha, size: file.bytes, ...(many ? {} : { url: file.url }),
+          ...(many && !truncated ? {} : { offset: start, returnedBytes: end - start, truncated }),
+          nextOffset: truncated ? end : undefined,
+          note: truncated && !many ? `Only bytes ${start}-${end} of ${file.bytes} are shown. Call again with offset=${end}, or edit the file in place with github_commit_files edits instead of rewriting it whole.` : undefined,
+          content: text,
         };
-      }
-      // Leave room for the reply's other fields under the server-wide result cap.
-      const { text, start, end, truncated } = sliceUtf8Fitting(file.buf, a.offset, a.maxBytes, MAX_RESULT_CHARS - 4000);
+      };
+      if (!many) return { repo: a.repo, ref, ...(await readOne(paths[0])) };
+      // One unreadable path (a typo, a binary) must not cost the caller the files that did load.
+      const files: Record<string, unknown>[] = new Array(paths.length);
+      let next = 0;
+      await Promise.all(Array.from({ length: Math.min(5, paths.length) }, async () => {
+        for (let i = next++; i < paths.length; i = next++) {
+          try { files[i] = await readOne(paths[i]); } catch (e) { files[i] = { path: paths[i], error: (e as Error).message }; }
+        }
+      }));
+      const cut = files.filter((f) => f.truncated).length;
       return {
-        repo: a.repo, path, ref, sha: file.sha, size: file.bytes, url: file.url,
-        offset: start, returnedBytes: end - start, truncated,
-        nextOffset: truncated ? end : undefined,
-        note: truncated ? `Only bytes ${start}-${end} of ${file.bytes} are shown. Call again with offset=${end}, or edit the file in place with github_commit_files edits instead of rewriting it whole.` : undefined,
-        content: text,
+        repo: a.repo, ref, ...(a.find !== undefined ? { find: a.find } : {}),
+        files,
+        ...(cut && a.find === undefined ? { note: `${cut} file(s) are cut to fit ${paths.length} files in one reply: read the rest of each on its own with path and offset=<its nextOffset>.` } : {}),
       };
     }),
   );

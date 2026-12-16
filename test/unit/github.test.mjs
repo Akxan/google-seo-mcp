@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyTextEdits, sliceUtf8, imageContentRefusal, MAX_INLINE_IMAGE_BYTES, sliceUtf8Fitting, findInText, commitMatches, matchCloudflareBuilds, combineBuildState } from "../../dist/tools/github.js";
+import { applyTextEdits, sliceUtf8, imageContentRefusal, MAX_INLINE_IMAGE_BYTES, sliceUtf8Fitting, findInText, commitMatches, matchCloudflareBuilds, combineBuildState, perFileChars, MAX_FILES_PER_READ } from "../../dist/tools/github.js";
 
 test("applyTextEdits replaces a unique match, in order, without $-pattern surprises", () => {
   const r = applyTextEdits("a=1\nb=2\nc=3\n", [{ find: "b=2", replace: "b=$&20" }, { find: "c=3", replace: "" }]);
@@ -190,4 +190,13 @@ test("combineBuildState counts a Cloudflare success as built and waits for a run
   assert.deepEqual(combineBuildState({ settled: true, conclusion: "success" }, cf("failure")), { settled: true, conclusion: "failure" });
   assert.deepEqual(combineBuildState({ settled: false, conclusion: "pending" }, cf("success")), { settled: false, conclusion: "pending" });
   assert.deepEqual(combineBuildState({ settled: true, conclusion: "none" }, cf("skipped")), { settled: true, conclusion: "none" });
+});
+
+test("perFileChars shares one reply between the files of a multi-file read", () => {
+  const total = 116_000;
+  assert.equal(perFileChars(1, total), 115_700);
+  assert.ok(perFileChars(MAX_FILES_PER_READ, total) * MAX_FILES_PER_READ < total, "the largest batch still fits the reply");
+  assert.ok(perFileChars(4, total) > 28_000, "a handful of files each get a useful share");
+  assert.equal(perFileChars(1000, total), 2000, "never so little that a file is not worth returning");
+  assert.equal(perFileChars(0, total), 115_700);
 });

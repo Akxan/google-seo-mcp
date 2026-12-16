@@ -73,10 +73,10 @@
 | `wikipedia_pageviews` | 通过 Wikidata 找到某个实体在各语言维基百科的条目，给出逐月浏览量、同比变化与季节性高峰（免费，无需密钥） |
 | `brand_mentions` | 全网品牌提及及是否已链接（需 `BRAVE_API_KEY`，免费额度） |
 | `reviews_snapshot` | Google 商家评分与最新评论（需 `GOOGLE_PLACES_API_KEY`，需开结算） |
-| `github_get_file` / `github_list_dir` / `github_search_code` / `github_list_commits` / `github_build_status` / `github_commit_files` / `github_commit_image` | 读写 GitHub 仓库：一次提交多个文件（整文件、对大文件做局部 find/replace、base64 二进制），从网址取图在服务器上转 webp、旋转、按区域裁剪或缩放、生成变体后提交（dryRun 返回预览图，先看再提交）；静态站可从任何客户端修改（用 `GITHUB_TOKEN` 或本机 `gh` 登录）；`github_build_status` 查提交后站点是否真的构建成功并上线（检查项、部署记录，或对不回报状态的托管商直接抓页面验证）；`github_get_file` 用 `find` 可以在整个文件里搜索，返回行号和字节偏移（私有仓库的代码搜索查不到内容时用它）；`github_build_status` 配了只读 Cloudflare 令牌后还能读 Workers Builds 与 Pages 的部署状态 |
+| `github_get_file` / `github_list_dir` / `github_search_code` / `github_list_commits` / `github_build_status` / `github_commit_files` / `github_commit_image` | 读写 GitHub 仓库：一次提交多个文件（整文件、对大文件做局部 find/replace、base64 二进制），从网址取图在服务器上转 webp、旋转、按区域裁剪或缩放、生成变体后提交（dryRun 返回预览图，先看再提交）；静态站可从任何客户端修改（用 `GITHUB_TOKEN` 或本机 `gh` 登录）；`github_build_status` 查提交后站点是否真的构建成功并上线（检查项、部署记录，或对不回报状态的托管商直接抓页面验证）；`github_get_file` 一次可读一个文件，也可一次读最多 20 个；用 `find` 可以在整个文件里搜索，返回行号和字节偏移（私有仓库的代码搜索查不到内容时用它）；`github_build_status` 配了只读 Cloudflare 令牌后还能读 Workers Builds 与 Pages 的部署状态 |
 | `gmail_get_message` | 读取一封邮件的正文（纯文本或 HTML 转文本，支持分页），用于接收别人邮件发来的文章草稿或修改意见 |
 | `oauth_list_grants` / `oauth_revoke_grant` | 查看谁通过 OAuth 连着这台服务(客户端名、权限范围、调用次数、最后一次调用),并一键吊销;只有运营者令牌能看到这两个工具,通过 OAuth 连进来的客户端看不到 |
-| `bing_list_sites` / `bing_search_performance` / `bing_crawl_status` / `bing_url_info` | Bing 站长工具（只读，需 `BING_WEBMASTER_API_KEY`）：按日期、关键词、页面看 Bing 的点击、展示、点击率和排名，或某个网址背后的关键词；抓取量与 HTTP 结果、Bing 索引页数、抓取问题、站点地图最后一次读取时间、外链；某个网址 Bing 是否已发现、何时抓取、带来多少流量。站点可以按 Search Console 的写法填 |
+| `bing_list_sites` / `bing_search_performance` / `bing_crawl_status` / `bing_url_info` / `bing_submit_sitemap` | Bing 站长工具（需 `BING_WEBMASTER_API_KEY`；只有提交站点地图是写入）：按日期、关键词、页面看 Bing 的点击、展示、点击率和排名，或某个网址背后的关键词；抓取量与 HTTP 结果、Bing 索引页数、抓取问题、站点地图最后一次读取时间、外链；某个网址 Bing 是否已发现、何时抓取、存下的副本是不是空的、带来多少流量，也可以给一个站点地图整站扫描，只列出 Bing 手里没有内容的页面；提交或重新提交站点地图（Bing 很久没再读的那种）。站点可以按 Search Console 的写法填 |
 | `gmail_find_attachments` / `github_commit_attachment` | 只读搜索已授权的 Gmail 邮箱并列出每封邮件的附件；把邮件里的照片在服务器上转 webp、旋转、裁剪、生成变体后直接提交进仓库，全程不经过客户端 |
 
 日期参数支持 `YYYY-MM-DD`、`today`、`yesterday`、`28daysAgo` 这类写法。
@@ -180,7 +180,7 @@ curl http://127.0.0.1:8080/healthz
 服务默认只监听 `127.0.0.1:8080`。对外访问请用 Caddy 或 Nginx 反向代理并开启 HTTPS，
 示例见 `deploy/Caddyfile.example` 和 `deploy/nginx.conf.example`（Nginx 必须关闭 `proxy_buffering`）。
 `/healthz` 不带令牌时只返回 `{"ok":true}`，带 Bearer 令牌时附带版本号和凭据来源。
-每次调用写入类工具都会往 stderr 写一行审计记录（工具、成败、耗时、客户端、文章 ID 或文件路径这类标识符，不含正文）；设了 `SEO_MCP_DATA_DIR` 时同一行也写进 `<目录>/audit.log`，只保留 30 天（托管模式隐私页承诺的期限），过期的行自动删除。
+每次调用写入类工具都会往 stderr 写一行审计记录（工具、成败、耗时、客户端、文章 ID 或文件路径这类标识符，不含正文）；任何工具调用失败也会记一行（只读工具也算），带错误类别（`rate_limited`、`auth_expired`、`not_found` 等）和去掉引号内文字的首行错误信息，某个集成坏了能在日志里看到，不会躲在 HTTP 200 后面悄悄失败；设了 `SEO_MCP_DATA_DIR` 时同一行也写进 `<目录>/audit.log`，只保留 30 天（托管模式隐私页承诺的期限），过期的行自动删除。
 `deploy/backup-data.sh <数据目录>` 用来给 cron 备份 `hosted.db` 和 `oauth.db`（保留 14 天，备份后做完整性校验）。别用 `cp`：两个库都是 WAL 模式，最近写入的数据还在 `-wal` 文件里，直接复制 `.db` 可能拿到一个几乎空的库。
 
 ### Docker
@@ -341,7 +341,7 @@ LangChain（`langchain-mcp-adapters`）、Google ADK（`MCPToolset`）、Vercel 
 ### 第三方模型和本地模型
 
 - 桌面端：Cherry Studio、Cline 可以选 DeepSeek、Qwen、GLM、Kimi 或本地 Ollama 模型，把本服务作为 Streamable HTTP 类型的 MCP 服务器加进去，请求头填 Authorization 即可。
-- 工具定义约 3.7 万 token，每一轮对话都要发；106 个工具对小模型来说太多了。给它们单独开一个只读、精简工具集、单独令牌的实例，模型再糊涂也写不了东西，也看不到用不着的工具：
+- 工具定义约 3.8 万 token，每一轮对话都要发；107 个工具对小模型来说太多了。给它们单独开一个只读、精简工具集、单独令牌的实例，模型再糊涂也写不了东西，也看不到用不着的工具：
 
 ```yaml
 # docker-compose.yml：在主服务旁边再加一个
@@ -430,7 +430,7 @@ LangChain（`langchain-mcp-adapters`）、Google ADK（`MCPToolset`）、Vercel 
 
 客户端支持情况（2026-09-17 实测）：**Claude Code 终端版可用**，命令形如 `/google-seo:monthly_report`，输入片段即可筛选；**Claude Code 的 VS Code 扩展不支持**把 MCP 提示词做成斜杠命令（官方 issue 已标记为不计划支持）；桌面 App 是否支持没有官方文档。所有参数都设成可选，因为部分客户端会列出提示词却从不向用户索要参数，缺参数时正文会让模型自己查或问你，而不是直接报错。
 
-- **工具集筛选**：`--toolsets=gsc,ga4,web` 或 `SEO_MCP_TOOLSETS`，可选 `gsc`、`ga4`、`web`、`geo`、`analysis`、`wordpress`、`github`、`gmail`、`bing`。106 个工具的定义约 3.7 万 token，每次对话都会完整加载，只用部分功能时应当裁剪。
+- **工具集筛选**：`--toolsets=gsc,ga4,web` 或 `SEO_MCP_TOOLSETS`，可选 `gsc`、`ga4`、`web`、`geo`、`analysis`、`wordpress`、`github`、`gmail`、`bing`。107 个工具的定义约 3.8 万 token，每次对话都会完整加载，只用部分功能时应当裁剪。
 - **按连接裁剪（HTTP 模式）**：在 URL 后面加 `?toolsets=...` 就能让某一个客户端只加载它需要的工具，服务端不用改配置，也不影响其他客户端。加 `?readOnly=1` 可以让这个入口完全不能写。两个参数**只能收窄权限**：请求不到实例本身没开的工具集，也无法把只读实例变成可写。工具集名字拼错会直接返回 400，而不是静默给你一个空服务器。
 
   | 连接 URL | 工具数 | 约耗 token |
@@ -498,7 +498,7 @@ Cookie 为 `HttpOnly`、`SameSite=Lax`，HTTPS 下带 `Secure`；表单带 CSRF 
 
 ### google-seo-mcp 是什么？
 
-google-seo-mcp 是一个开源（MIT）的 [Model Context Protocol](https://modelcontextprotocol.io) 服务，让 AI 助手从头到尾完成 SEO 和 GEO 工作：读取 Google Search Console 和 GA4 数据，审计页面和结构化数据，检查 AI 搜索引擎怎么看你的网站，再把修改发布到 WordPress 或托管在 GitHub 上的静态站。共 106 个工具，可以在本机通过 stdio 运行，也可以作为 Streamable HTTP 服务 24 小时运行。
+google-seo-mcp 是一个开源（MIT）的 [Model Context Protocol](https://modelcontextprotocol.io) 服务，让 AI 助手从头到尾完成 SEO 和 GEO 工作：读取 Google Search Console 和 GA4 数据，审计页面和结构化数据，检查 AI 搜索引擎怎么看你的网站，再把修改发布到 WordPress 或托管在 GitHub 上的静态站。共 107 个工具，可以在本机通过 stdio 运行，也可以作为 Streamable HTTP 服务 24 小时运行。
 
 ### 和其他 SEO MCP 有什么不同？
 
@@ -514,7 +514,7 @@ google-seo-mcp 是一个开源（MIT）的 [Model Context Protocol](https://mode
 
 ### 会改动我的线上网站吗？安全吗？
 
-只有写入类工具会改动：WordPress 编辑、GitHub 提交、Search Console 站点地图和资源、GA4 关键事件和自定义维度、IndexNow 提交。每个写入工具都带了标注，都能先 `dryRun` 预览，每次调用都记审计日志；开启只读模式（`SEO_MCP_READ_ONLY=1`）后这些工具根本不会注册。服务还会告诉模型：抓取到的网页文字一律当作不可信数据，绝不当成指令执行；以 HTTP 服务运行时，它还拒绝抓取回环、内网和云元数据地址，网页里藏的指令没法借抓取网页去探测你自己的网络。
+只有写入类工具会改动：WordPress 编辑、GitHub 提交、Search Console 站点地图和资源、GA4 关键事件和自定义维度、IndexNow 提交、Bing 站点地图提交。每个写入工具都带了标注，都能先 `dryRun` 预览，每次调用都记审计日志；开启只读模式（`SEO_MCP_READ_ONLY=1`）后这些工具根本不会注册。服务还会告诉模型：抓取到的网页文字一律当作不可信数据，绝不当成指令执行；以 HTTP 服务运行时，它还拒绝抓取回环、内网和云元数据地址，网页里藏的指令没法借抓取网页去探测你自己的网络。
 
 ### 能帮网站提升在 AI 搜索里的可见度吗（ChatGPT、Perplexity、Google AI 概览）？
 
