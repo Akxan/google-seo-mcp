@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { aggregateBingStats, bingDate, bingErrorMessage, bingMs, bingTime, bingUrlState, decodeIssues, matchBingSite, stopNote, summarizeCrawl, summarizeUrlScan, throttleWake } from "../../dist/tools/bing.js";
+import { aggregateBingStats, bingDate, bingErrorMessage, bingMs, bingTime, bingUrlState, crawlSignals, decodeIssues, matchBingSite, stopNote, summarizeCrawl, summarizeUrlScan, throttleWake } from "../../dist/tools/bing.js";
 import { toolsetOf, TOOLSETS } from "../../dist/server.js";
 
 const d = (iso) => `/Date(${Date.parse(iso)})/`;
@@ -45,20 +45,55 @@ test("aggregateBingStats sums weeks in range per item, weights position by impre
   assert.equal(aggregateBingStats(rows, "2026-11-01", "2026-11-30", "page").totals.pages, 3);
 });
 
-test("summarizeCrawl totals the window, keeps index and links at both ends, drops zero counters", () => {
+test("summarizeCrawl adds up the daily counts and keeps the running page counts at both ends", () => {
   const rows = [
-    { Date: d("2026-12-01"), CrawledPages: 10, CrawlErrors: 0, Code2xx: 8, Code4xx: 0, InIndex: 100, InLinks: 5 },
-    { Date: d("2026-12-02"), CrawledPages: 20, CrawlErrors: 2, Code2xx: 15, Code4xx: 2, InIndex: 110, InLinks: 6 },
-    { Date: d("2026-11-01"), CrawledPages: 999, InIndex: 1, InLinks: 1 },
+    { Date: d("2026-12-01"), CrawledPages: 10, CrawlErrors: 0, Code2xx: 250, Code301: 2, Code4xx: 0, Code5xx: 1, AllOtherCodes: 0, InIndex: 100, InLinks: 5 },
+    { Date: d("2026-12-02"), CrawledPages: 20, CrawlErrors: 2, Code2xx: 252, Code301: 2, Code4xx: 2, Code5xx: 0, AllOtherCodes: 0, InIndex: 110, InLinks: 6 },
+    { Date: d("2026-11-01"), CrawledPages: 999, Code2xx: 999, InIndex: 1, InLinks: 1 },
   ];
   const s = summarizeCrawl(rows, "2026-11-30", "2026-12-31");
   assert.deepEqual(s.days, { count: 2, first: "2026-12-01", last: "2026-12-02" });
-  assert.deepEqual(s.totals, { crawledPages: 30, crawlErrors: 2, code2xx: 23, code4xx: 2 });
+  assert.deepEqual(s.totals, { crawledPages: 30, crawlErrors: 2, code4xx: 2 }, "only what Bing did per day is added up");
+  assert.deepEqual(s.pageStates, { code2xx: { latest: 252, atStart: 250 }, code301: { latest: 2, atStart: 2 }, code5xx: { latest: 0, atStart: 1 } },
+    "2xx, 301 and 5xx are how many known pages are in that state: 502 pages never answered 2xx here");
   assert.deepEqual(s.inIndex, { latest: 110, atStart: 100 });
   assert.deepEqual(s.inboundLinks, { latest: 6, atStart: 5 });
   assert.deepEqual(s.daily[1], { date: "2026-12-02", crawled: 20, errors: 2, inIndex: 110 });
   const empty = summarizeCrawl([], "2026-11-30", "2026-12-31");
-  assert.deepEqual([empty.inIndex, empty.totals], [null, { crawledPages: 0 }]);
+  assert.deepEqual([empty.inIndex, empty.totals, empty.pageStates], [null, { crawledPages: 0 }, {}]);
+});
+
+test("crawlSignals says when Bing stopped fetching, the index shrank or a sitemap is missing or stale", () => {
+  const day = (i, crawled, errors, inIndex = 240) => ({ date: new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10), crawled, errors, inIndex });
+  const sum = (daily, atStart, latest) => ({ daily, inIndex: { atStart, latest }, days: { count: daily.length, first: daily[0]?.date ?? null, last: daily.at(-1)?.date ?? null } });
+
+  const dead = sum([day(0, 5, 1), day(1, 3, 0), ...Array.from({ length: 40 }, (_, i) => day(2 + i, 0, i % 4 ? 2 : 0))], 243, 237);
+  const [stopped] = crawlSignals(dead);
+  assert.match(stopped, /no page on the last 40 days it reported \(since 2026-11-03\) and logged crawl errors on 30 of them: Bingbot probably cannot reach the site/);
+  assert.equal(crawlSignals(dead).length, 1, "a 2% drop in the index is not worth a line");
+
+  const quiet = sum(Array.from({ length: 20 }, (_, i) => day(i, 0, 0)), 23, 23);
+  assert.deepEqual(crawlSignals(quiet), ["Bing fetched no page on the last 20 days it reported (since 2026-11-01 or earlier)."], "no errors: said without guessing at a cause");
+  assert.deepEqual(crawlSignals(sum([...Array.from({ length: 13 }, (_, i) => day(i, 0, 1))], 50, 50)), [], "under two weeks is normal for a small site");
+  assert.deepEqual(crawlSignals(sum([...Array.from({ length: 30 }, (_, i) => day(i, 0, 1)), day(30, 4, 0)], 50, 50)), [], "a fetch on the last day ends the run");
+
+  const shrinking = sum([day(0, 9, 0), day(1, 12, 0)], 346, 286);
+  assert.deepEqual(crawlSignals(shrinking), ["Pages in Bing's index fell from 346 to 286 (-17%) between 2026-11-01 and 2026-11-02."]);
+  assert.deepEqual(crawlSignals(sum([day(0, 9, 0)], 15, 5)), [], "too few pages to call a trend");
+  assert.deepEqual(crawlSignals(sum([day(0, 9, 0)], 635, 679)), [], "growth is not a warning");
+
+  const healthy = sum([day(0, 9, 0)], 100, 100);
+  assert.deepEqual(crawlSignals(healthy, [], "2026-12-16"), ["No sitemap is registered with Bing (bing_submit_sitemap adds one)."]);
+  assert.deepEqual(crawlSignals(healthy, [
+    { url: "https://example.com/sitemap.xml", lastRead: "2026-12-14T08:00:00Z" },
+    { url: "https://example.com/old.xml", lastRead: "2026-09-02T10:00:00Z" },
+    { url: "https://example.com/new.xml", lastRead: null },
+  ], "2026-12-16"), [
+    "Bing last read the sitemap https://example.com/old.xml on 2026-09-02 (bing_submit_sitemap resubmits it).",
+    "Bing has never read the sitemap https://example.com/new.xml.",
+  ]);
+  assert.deepEqual(crawlSignals(healthy, [{ url: "https://example.com/sitemap.xml", lastRead: "2026-11-16T00:00:00Z" }], "2026-12-16"), [], "exactly 30 days is not yet stale");
+  assert.deepEqual(crawlSignals(healthy), [], "without the sitemap list nothing is said about sitemaps");
 });
 
 test("decodeIssues reads Bing's bit flags and passes names through", () => {

@@ -73,10 +73,10 @@
 | `wikipedia_pageviews` | 通过 Wikidata 找到某个实体在各语言维基百科的条目，给出逐月浏览量、同比变化与季节性高峰（免费，无需密钥） |
 | `brand_mentions` | 全网品牌提及及是否已链接（需 `BRAVE_API_KEY`，免费额度） |
 | `reviews_snapshot` | Google 商家评分与最新评论（需 `GOOGLE_PLACES_API_KEY`，需开结算） |
-| `github_get_file` / `github_list_dir` / `github_search_code` / `github_list_commits` / `github_build_status` / `github_commit_files` / `github_commit_image` | 读写 GitHub 仓库：一次提交多个文件（整文件、对大文件做局部 find/replace、base64 二进制），从网址取图在服务器上转 webp、旋转、按区域裁剪或缩放、生成变体后提交（dryRun 返回预览图，先看再提交）；静态站可从任何客户端修改（用 `GITHUB_TOKEN` 或本机 `gh` 登录）；`github_build_status` 查提交后站点是否真的构建成功并上线（检查项、部署记录，或对不回报状态的托管商直接抓页面验证）；`github_get_file` 一次可读一个文件，也可一次读最多 20 个；用 `find` 可以在整个文件里搜索，返回行号和字节偏移（私有仓库的代码搜索查不到内容时用它）；`github_build_status` 配了只读 Cloudflare 令牌后还能读 Workers Builds 与 Pages 的部署状态 |
+| `github_get_file` / `github_list_dir` / `github_search_code` / `github_list_commits` / `github_build_status` / `github_commit_files` / `github_commit_image` | 读写 GitHub 仓库：一次提交多个文件（整文件、对大文件做局部 find/replace、base64 二进制），从网址取图在服务器上转 webp、旋转、按区域裁剪或缩放、生成变体后提交（dryRun 返回预览图，先看再提交）；静态站可从任何客户端修改（用 `GITHUB_TOKEN` 或本机 `gh` 登录）；`github_build_status` 查提交后站点是否真的构建成功并上线（检查项、部署记录，或对不回报状态的托管商直接抓页面验证）；`github_get_file` 一次可读一个文件，也可一次读最多 20 个；用 `find` 可以在整个文件里搜索，返回行号和字节偏移（私有仓库的代码搜索查不到内容时用它）；`github_build_status` 配了只读 Cloudflare 令牌后还能读 Workers Builds 与 Pages 的部署状态；`github_list_dir` 加 `recursive` 一次列出某个目录下的全部文件，不用一层一层翻 |
 | `gmail_get_message` | 读取一封邮件的正文（纯文本或 HTML 转文本，支持分页），用于接收别人邮件发来的文章草稿或修改意见 |
 | `oauth_list_grants` / `oauth_revoke_grant` | 查看谁通过 OAuth 连着这台服务(客户端名、权限范围、调用次数、最后一次调用),并一键吊销;只有运营者令牌能看到这两个工具,通过 OAuth 连进来的客户端看不到 |
-| `bing_list_sites` / `bing_search_performance` / `bing_crawl_status` / `bing_url_info` / `bing_submit_sitemap` | Bing 站长工具（需 `BING_WEBMASTER_API_KEY`；只有提交站点地图是写入）：按日期、关键词、页面看 Bing 的点击、展示、点击率和排名，或某个网址背后的关键词；抓取量与 HTTP 结果、Bing 索引页数、抓取问题、站点地图最后一次读取时间、外链；某个网址 Bing 是否已发现、何时抓取、存下的副本是不是空的、带来多少流量，也可以给一个站点地图整站扫描，只列出 Bing 手里没有内容的页面；提交或重新提交站点地图（Bing 很久没再读的那种）。站点可以按 Search Console 的写法填 |
+| `bing_list_sites` / `bing_search_performance` / `bing_crawl_status` / `bing_url_info` / `bing_submit_sitemap` | Bing 站长工具（需 `BING_WEBMASTER_API_KEY`；只有提交站点地图是写入）：按日期、关键词、页面看 Bing 的点击、展示、点击率和排名，或某个网址背后的关键词；直接提醒 Bing 是否已停止抓取、收录是否在下降、站点地图是否缺失或很久没读；每日抓取量与错误、各状态（2xx、301、5xx）的已知页面数、Bing 索引页数、抓取问题、站点地图最后一次读取时间、外链；某个网址 Bing 是否已发现、何时抓取、存下的副本是不是空的、带来多少流量，也可以给一个站点地图整站扫描，只列出 Bing 手里没有内容的页面；提交或重新提交站点地图（Bing 很久没再读的那种）。站点可以按 Search Console 的写法填 |
 | `gmail_find_attachments` / `github_commit_attachment` | 只读搜索已授权的 Gmail 邮箱并列出每封邮件的附件；把邮件里的照片在服务器上转 webp、旋转、裁剪、生成变体后直接提交进仓库，全程不经过客户端 |
 
 日期参数支持 `YYYY-MM-DD`、`today`、`yesterday`、`28daysAgo` 这类写法。
@@ -387,7 +387,7 @@ LangChain（`langchain-mcp-adapters`）、Google ADK（`MCPToolset`）、Vercel 
 |---|---|
 | `wp_site_info` | WP 版本、站点 URL、固定链接、启用插件、Yoast 分隔符 |
 | `wp_list_posts` | 列文章/页面（ID、标题、slug、状态、URL），支持搜索、按 slug 精确查找、分页 |
-| `wp_get_post` | 读单篇：正文、摘要、URL，以及 Yoast 的 SEO 标题、描述、焦点关键词、canonical、noindex |
+| `wp_get_post` | 读一篇，或用 `ids` 一次读多篇：正文、摘要、URL，以及 Yoast 的 SEO 标题、描述、焦点关键词、canonical、noindex |
 | `wp_update_post` | 改标题、slug、摘要、正文、状态 |
 | `wp_update_seo` | 改 Yoast SEO 字段，改完自动重建 Yoast 索引并清页面缓存 |
 | `wp_get_seo_settings` / `wp_update_seo_settings` | Yoast 全站设置：各类型的标题模板、归档页是否 noindex、面包屑、机构身份（含联系邮箱、电话）与社交主页、站点地图开关（写入默认预演） |

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyTextEdits, sliceUtf8, imageContentRefusal, MAX_INLINE_IMAGE_BYTES, sliceUtf8Fitting, findInText, commitMatches, matchCloudflareBuilds, combineBuildState, perFileChars, MAX_FILES_PER_READ } from "../../dist/tools/github.js";
+import { applyTextEdits, sliceUtf8, imageContentRefusal, MAX_INLINE_IMAGE_BYTES, sliceUtf8Fitting, findInText, commitMatches, matchCloudflareBuilds, combineBuildState, perFileChars, MAX_FILES_PER_READ, treeFiles } from "../../dist/tools/github.js";
 
 test("applyTextEdits replaces a unique match, in order, without $-pattern surprises", () => {
   const r = applyTextEdits("a=1\nb=2\nc=3\n", [{ find: "b=2", replace: "b=$&20" }, { find: "c=3", replace: "" }]);
@@ -199,4 +199,18 @@ test("perFileChars shares one reply between the files of a multi-file read", () 
   assert.ok(perFileChars(4, total) > 28_000, "a handful of files each get a useful share");
   assert.equal(perFileChars(1000, total), 2000, "never so little that a file is not worth returning");
   assert.equal(perFileChars(0, total), 115_700);
+});
+
+test("treeFiles keeps the files of a recursive tree and roots their paths", () => {
+  const tree = [
+    { path: "blog", type: "tree" },
+    { path: "blog/a.md", type: "blob", size: 120 },
+    { path: "blog/img/b.webp", type: "blob", size: 4096 },
+    { path: "vendor/lib", type: "commit" },
+  ];
+  assert.deepEqual(treeFiles(tree), [{ path: "blog/a.md", size: 120 }, { path: "blog/img/b.webp", size: 4096 }], "folders and submodules are not files");
+  assert.deepEqual(treeFiles(tree, "src/content").map((f) => f.path), ["src/content/blog/a.md", "src/content/blog/img/b.webp"], "a tree read at a folder gets that folder back in front");
+  assert.deepEqual(treeFiles(tree, "/src/content/").map((f) => f.path), ["src/content/blog/a.md", "src/content/blog/img/b.webp"], "slashes around the folder do not double up");
+  assert.deepEqual(treeFiles([]), []);
+  assert.deepEqual(treeFiles(undefined), []);
 });

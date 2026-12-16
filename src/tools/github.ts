@@ -369,6 +369,17 @@ export function sliceUtf8Fitting(buf: Buffer, offset: number, maxBytes: number, 
   return s;
 }
 
+interface TreeRow { path: string; type: string; size?: number }
+
+/**
+ * Rows of a recursive Git tree → the files in it, with paths from the repository root when the tree
+ * was read at `base`. Folders are left out (the paths imply them) and so are submodules. Pure, for tests.
+ */
+export function treeFiles(tree: TreeRow[], base = ""): { path: string; size?: number }[] {
+  const prefix = base ? `${base.replace(/^\/+|\/+$/g, "")}/` : "";
+  return (tree ?? []).filter((e) => e.type === "blob").map((e) => ({ path: prefix + e.path, size: e.size }));
+}
+
 /** Most files github_get_file reads in one call. */
 export const MAX_FILES_PER_READ = 20;
 
@@ -684,12 +695,36 @@ export function registerGitHubTools(server: McpServer) {
     "github_list_dir",
     {
       title: "List a directory in GitHub",
-      description: "List files and folders at a path in a repository (name, type, size, sha).",
-      inputSchema: { repo: repoParam, path: z.string().default(""), ref: z.string().optional() },
+      description: "List files and folders at a path in a repository (name, type, size, sha). recursive: every file below the path in one call, instead of walking folder by folder.",
+      inputSchema: {
+        repo: repoParam,
+        path: z.string().default(""),
+        ref: z.string().optional(),
+        recursive: z.boolean().default(false).describe("Return every file below path at any depth (path and size only)."),
+      },
     },
     tool(async (a) => {
+      const dir = a.path.replace(/^\/+|\/+$/g, "");
+      if (a.recursive) {
+        const ref = a.ref ?? "HEAD";
+        type Tree = { tree: TreeRow[]; truncated?: boolean };
+        const read = (treeish: string) => gh<Tree>(`/repos/${a.repo}/git/trees/${encodeURIComponent(treeish)}?recursive=1`);
+        let t: Tree, files: { path: string; size?: number }[];
+        try {
+          t = await read(dir ? `${ref}:${dir}` : ref);
+          files = treeFiles(t.tree, dir);
+        } catch (e) {
+          // `ref:path` is git's own way to name a folder and GitHub resolves it, but only a bare ref is
+          // documented, so a refusal falls back to the whole tree. A missing path ends up here too.
+          if (!dir || !(e instanceof GitHubError) || ![404, 422].includes(e.status)) throw e;
+          t = await read(ref);
+          files = treeFiles(t.tree).filter((f) => f.path.startsWith(`${dir}/`));
+          if (!files.length && !t.truncated) throw new Error(`${a.path} not found on '${ref}' (or it is a file: use github_get_file).`);
+        }
+        return { repo: a.repo, path: dir || "/", recursive: true, files: files.length, entries: files, ...(t.truncated ? { note: "GitHub cut this listing short (very large tree): list a deeper path." } : {}) };
+      }
       const q = a.ref ? `?ref=${encodeURIComponent(a.ref)}` : "";
-      const d = await gh<{ name: string; path: string; type: string; size: number; sha: string }[]>(`/repos/${a.repo}/contents/${a.path.replace(/^\//, "")}${q}`);
+      const d = await gh<{ name: string; path: string; type: string; size: number; sha: string }[]>(`/repos/${a.repo}/contents/${dir}${q}`);
       if (!Array.isArray(d)) throw new Error(`${a.path} is a file, use github_get_file`);
       return { repo: a.repo, path: a.path || "/", entries: d.map((e) => ({ name: e.name, path: e.path, type: e.type, size: e.size, sha: e.sha })) };
     }),

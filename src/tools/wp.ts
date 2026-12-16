@@ -11,8 +11,8 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
-import { heartbeat, tool, withImages } from "../util.js";
-import { imageOptionShape, renderImageOutputs, type ImageOptions } from "./github.js";
+import { heartbeat, MAX_RESULT_CHARS, tool, withImages } from "../util.js";
+import { imageOptionShape, perFileChars, renderImageOutputs, type ImageOptions } from "./github.js";
 import { fetchWithTimeout } from "./web.js";
 
 export interface WpSite {
@@ -146,14 +146,53 @@ const YOAST_KEYS = {
 export const ROBOTS_ADVANCED = ["noimageindex", "noarchive", "nosnippet", "none"] as const;
 const THUMBNAIL_KEY = "_thumbnail_id";
 
+/** Yoast fields and the featured image id from a post's raw meta values. Pure, for tests. */
+export function postMetaFrom(byKey: Map<string, string>) {
+  const num = (key: string) => { const n = Number(byKey.get(key)); return Number.isFinite(n) && n > 0 ? n : null; };
+  return { yoast: { ...yoastFrom(byKey), primaryCategory: num(YOAST_KEYS.primaryCategory), robotsAdvanced: (byKey.get(YOAST_KEYS.robotsAdvanced) ?? "").split(",").map((s) => s.trim()).filter(Boolean), breadcrumbTitle: byKey.get(YOAST_KEYS.breadcrumbTitle) ?? "" }, featuredMediaId: num(THUMBNAIL_KEY) };
+}
+
 /** Yoast meta plus the featured image id of one post, in a single WP-CLI call. */
 async function getPostMeta(site: WpSite, id: number) {
   const rows = await wpJson<{ meta_key: string; meta_value: string }[]>(site, [
     "post", "meta", "list", String(id), `--keys=${[...Object.values(YOAST_KEYS), THUMBNAIL_KEY].join(",")}`, "--fields=meta_key,meta_value",
   ]);
-  const byKey = new Map((rows ?? []).map((r) => [r.meta_key, r.meta_value]));
-  const num = (key: string) => { const n = Number(byKey.get(key)); return Number.isFinite(n) && n > 0 ? n : null; };
-  return { yoast: { ...yoastFrom(byKey), primaryCategory: num(YOAST_KEYS.primaryCategory), robotsAdvanced: (byKey.get(YOAST_KEYS.robotsAdvanced) ?? "").split(",").map((s) => s.trim()).filter(Boolean), breadcrumbTitle: byKey.get(YOAST_KEYS.breadcrumbTitle) ?? "" }, featuredMediaId: num(THUMBNAIL_KEY) };
+  return postMetaFrom(new Map((rows ?? []).map((r) => [r.meta_key, r.meta_value])));
+}
+
+interface PostRead { id: number; error?: string; post?: Record<string, unknown>; url?: string; meta?: Record<string, string> }
+
+/** Most posts wp_get_post reads in one call. */
+export const MAX_POSTS_PER_READ = 20;
+
+/**
+ * The PHP that reads posts with their permalink and SEO meta in one WordPress start-up. Every `wp`
+ * command boots WordPress (about 1.2 s on a shared host, measured), and reading a post used to take
+ * three of them (`post get`, `post url`, `post meta list`): 4 s for one post, 10 s each when a client
+ * read five side by side. The row matches what `wp post get --format=json` prints (the post object's
+ * fields without `filter`). Ids and keys are numbers and our own constants, never caller text. Pure.
+ */
+export function readPostsPhp(ids: number[]): string {
+  const idList = ids.map((n) => Math.trunc(Number(n))).filter((n) => n > 0).join(",");
+  const keys = [...Object.values(YOAST_KEYS), THUMBNAIL_KEY].map((k) => `'${k}'`).join(",");
+  return `$out=[]; foreach ([${idList}] as $id) { $p=get_post($id); if (!$p) { $out[]=['id'=>$id,'error'=>'not found']; continue; } $a=get_object_vars($p); unset($a['filter']); $m=[]; foreach ([${keys}] as $k) { $v=get_post_meta($id,$k,true); if (is_scalar($v) && (string)$v!=='') $m[$k]=(string)$v; } $out[]=['id'=>$id,'post'=>$a,'url'=>get_permalink($p),'meta'=>(object)$m]; } echo json_encode($out, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);`;
+}
+
+/** One read row → the tool's reply for that post; content longer than `budget` is cut with a note. Pure, for tests. */
+export function shapePost(r: PostRead, includeContent: boolean, budget = Infinity): Record<string, unknown> {
+  if (r.error || !r.post) return { ID: r.id, error: `Post ${r.id} not found.` };
+  const { post_content, post_content_filtered: _filtered, ...rest } = r.post;
+  const content = String(post_content ?? "");
+  const meta = postMetaFrom(new Map(Object.entries(r.meta ?? {})));
+  return {
+    url: r.url ?? "",
+    ...rest,
+    post_content: !includeContent ? `(omitted, ${content.length} chars)`
+      : content.length > budget ? `${content.slice(0, budget)}\n…(cut here: ${content.length} chars in all; read this post alone with id for the rest)`
+      : post_content,
+    featuredMediaId: meta.featuredMediaId,
+    yoast: meta.yoast,
+  };
 }
 
 function yoastFrom(byKey: Map<string, string>) {
@@ -344,26 +383,26 @@ export function registerWordPressTools(server: McpServer, sites: WpSite[]) {
     "wp_get_post",
     {
       title: "Get a WordPress post",
-      description: "Fetch one post/page: title, slug, status, excerpt, full content (HTML/blocks), URL and Yoast SEO meta (SEO title, meta description, focus keyword, canonical, noindex).",
+      description: "Fetch a post/page: title, slug, status, excerpt, full content (HTML/blocks), URL and Yoast SEO meta (SEO title, meta description, focus keyword, canonical, noindex). Several at once: ids.",
       inputSchema: {
         site: siteParam,
-        id: postId,
+        id: postId.optional(),
+        ids: z.array(z.number().int().positive()).min(1).max(MAX_POSTS_PER_READ).optional().describe("Instead of id: several posts in one call (faster than one call each). They share the reply size, so very long content is cut with a note."),
         includeContent: z.boolean().default(true).describe("Set false to skip post_content for a lighter response."),
       },
     },
     tool(async (a) => {
       const s = pick(a.site);
-      const post = await wpJson<Record<string, unknown>>(s, ["post", "get", String(a.id)]);
-      const [url, meta] = await Promise.all([wp(s, ["post", "url", String(a.id)]), getPostMeta(s, a.id)]);
-      const { post_content, post_content_filtered, ...rest } = post;
-      return {
-        site: s.name,
-        url: url.trim(),
-        ...rest,
-        post_content: a.includeContent ? post_content : `(omitted, ${String(post_content ?? "").length} chars)`,
-        featuredMediaId: meta.featuredMediaId,
-        yoast: meta.yoast,
-      };
+      if ((a.id === undefined) === (a.ids === undefined)) throw new Error("Give id (one post) or ids (several posts), one of the two.");
+      const ids = [...new Set(a.ids ?? [a.id!])];
+      const rows = (await evalJson<PostRead[]>(s, readPostsPhp(ids))) ?? [];
+      if (!a.ids) {
+        const one = shapePost(rows[0] ?? { id: a.id!, error: "not found" }, a.includeContent);
+        if (one.error) throw new Error(String(one.error));
+        return { site: s.name, ...one };
+      }
+      const budget = perFileChars(ids.length, MAX_RESULT_CHARS - 4000 - ids.length * 2000);
+      return { site: s.name, posts: rows.map((r) => shapePost(r, a.includeContent, budget)) };
     }),
   );
 

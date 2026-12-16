@@ -147,15 +147,28 @@ export function aggregateBingStats(rows: BingStatRow[], start: string, end: stri
   return { weeks: { count: w.length, first: w[0] ?? null, last: w.at(-1) ?? null }, totals: { [label === "query" ? "queries" : "pages"]: out.length, clicks, impressions, ctr: ctrOf(clicks, impressions) }, rows: out };
 }
 
-const CRAWL_COUNTERS: [string, string][] = [
-  ["CrawledPages", "crawledPages"], ["CrawlErrors", "crawlErrors"], ["Code2xx", "code2xx"], ["Code301", "code301"], ["Code302", "code302"],
-  ["Code4xx", "code4xx"], ["Code5xx", "code5xx"], ["BlockedByRobotsTxt", "blockedByRobotsTxt"], ["DnsFailures", "dnsFailures"],
-  ["ConnectionTimeout", "connectionTimeout"], ["ContainsMalware", "containsMalware"], ["AllOtherCodes", "allOtherCodes"],
+/**
+ * GetCrawlStats mixes two kinds of numbers in one daily row (checked on six sites, 2026-12-16): what
+ * Bing did that day, and how many known pages are in a state on that day. Code2xx, Code301, Code302,
+ * Code5xx, BlockedByRobotsTxt and AllOtherCodes barely move from one day to the next and never fall to
+ * zero (a site Bing had fetched nothing from for six weeks still showed 250 under Code2xx, and one page
+ * sat under Code5xx for 26 days with no crawl error on most of them), while CrawledPages, CrawlErrors,
+ * Code4xx and ConnectionTimeout jump around and track each other. Adding the first kind up over a
+ * window is meaningless (it gave 25,933 "2xx" for a 250-page site), so those are reported at both ends
+ * of the window instead. DnsFailures and ContainsMalware were zero everywhere and are filed by meaning.
+ */
+const CRAWL_DAILY: [string, string][] = [
+  ["CrawledPages", "crawledPages"], ["CrawlErrors", "crawlErrors"], ["Code4xx", "code4xx"], ["ConnectionTimeout", "connectionTimeout"], ["DnsFailures", "dnsFailures"],
+];
+const CRAWL_STATES: [string, string][] = [
+  ["Code2xx", "code2xx"], ["Code301", "code301"], ["Code302", "code302"], ["Code5xx", "code5xx"],
+  ["BlockedByRobotsTxt", "blockedByRobotsTxt"], ["ContainsMalware", "containsMalware"], ["AllOtherCodes", "allOtherCodes"],
 ];
 
 /**
- * Daily crawl rows → window totals (zeros dropped, crawledPages always kept), pages in the index and
- * inbound links at the start and end of the window, and a compact daily series. Pure, for tests.
+ * Daily crawl rows → totals of the per-day counts (zeros dropped, crawledPages always kept), the
+ * running page counts at the start and end of the window (pageStates, index, inbound links), and a
+ * compact daily series. Pure, for tests.
  */
 export function summarizeCrawl(rows: Record<string, unknown>[], start: string, end: string) {
   const days = rows
@@ -164,18 +177,68 @@ export function summarizeCrawl(rows: Record<string, unknown>[], start: string, e
     .sort((a, b) => a.date.localeCompare(b.date));
   const num = (r: Record<string, unknown>, k: string) => (typeof r[k] === "number" ? (r[k] as number) : 0);
   const totals: Record<string, number> = {};
-  for (const [src, name] of CRAWL_COUNTERS) {
+  for (const [src, name] of CRAWL_DAILY) {
     const n = days.reduce((s, d) => s + num(d.r, src), 0);
     if (n || name === "crawledPages") totals[name] = n;
   }
   const first = days[0], last = days.at(-1);
+  const ends = (k: string) => ({ latest: num(last!.r, k), atStart: num(first!.r, k) });
+  const pageStates: Record<string, { latest: number; atStart: number }> = {};
+  if (last) for (const [src, name] of CRAWL_STATES) {
+    const e = ends(src);
+    if (e.latest || e.atStart) pageStates[name] = e;
+  }
   return {
     days: { count: days.length, first: first?.date ?? null, last: last?.date ?? null },
     totals,
-    inIndex: last ? { latest: num(last.r, "InIndex"), atStart: num(first!.r, "InIndex") } : null,
-    inboundLinks: last ? { latest: num(last.r, "InLinks"), atStart: num(first!.r, "InLinks") } : null,
+    pageStates,
+    inIndex: last ? ends("InIndex") : null,
+    inboundLinks: last ? ends("InLinks") : null,
     daily: days.map((d) => ({ date: d.date, crawled: num(d.r, "CrawledPages"), errors: num(d.r, "CrawlErrors"), inIndex: num(d.r, "InIndex") })),
   };
+}
+
+const IDLE_DAYS = 14;
+const STALE_SITEMAP_DAYS = 30;
+
+/**
+ * Plain-language warnings read off a crawl summary: Bing stopped fetching (with or without errors),
+ * the index lost a tenth of its pages, no sitemap, or a sitemap Bing has not read for a month. The
+ * numbers are all in the reply already; a reader skimming a hundred daily rows misses them. Pure.
+ */
+export function crawlSignals(
+  c: Pick<ReturnType<typeof summarizeCrawl>, "daily" | "inIndex" | "days">,
+  sitemaps?: { url?: unknown; lastRead?: string | null }[],
+  today?: string,
+): string[] {
+  const out: string[] = [];
+  const d = c.daily;
+  let idle = 0, idleErrors = 0;
+  for (let i = d.length - 1; i >= 0 && d[i].crawled === 0; i--) { idle++; if (d[i].errors > 0) idleErrors++; }
+  if (idle >= IDLE_DAYS) {
+    const since = `${d[d.length - idle].date}${idle === d.length ? " or earlier" : ""}`;
+    out.push(idleErrors * 2 >= idle
+      ? `Bing fetched no page on the last ${idle} days it reported (since ${since}) and logged crawl errors on ${idleErrors} of them: Bingbot probably cannot reach the site.`
+      : `Bing fetched no page on the last ${idle} days it reported (since ${since}).`);
+  }
+  if (c.inIndex && c.inIndex.atStart >= 20) {
+    const lost = c.inIndex.atStart - c.inIndex.latest;
+    if (lost >= 10 && lost / c.inIndex.atStart >= 0.1) {
+      out.push(`Pages in Bing's index fell from ${c.inIndex.atStart} to ${c.inIndex.latest} (-${Math.round((100 * lost) / c.inIndex.atStart)}%) between ${c.days.first} and ${c.days.last}.`);
+    }
+  }
+  if (sitemaps) {
+    if (!sitemaps.length) out.push("No sitemap is registered with Bing (bing_submit_sitemap adds one).");
+    else if (today) {
+      const cutoff = new Date(Date.parse(`${today}T00:00:00Z`) - STALE_SITEMAP_DAYS * 86_400_000).toISOString().slice(0, 10);
+      for (const f of sitemaps) {
+        const read = typeof f.lastRead === "string" ? f.lastRead.slice(0, 10) : null;
+        if (!read) out.push(`Bing has never read the sitemap ${String(f.url)}.`);
+        else if (read < cutoff) out.push(`Bing last read the sitemap ${String(f.url)} on ${read} (bing_submit_sitemap resubmits it).`);
+      }
+    }
+  }
+  return out;
 }
 
 /** Bing's crawl-issue bit flags. The raw number is returned too, so an unknown bit is never lost. */
@@ -356,7 +419,7 @@ export function registerBingTools(server: McpServer) {
     "bing_crawl_status",
     {
       title: "Bing crawl and index status",
-      description: "How Bingbot sees a site: pages crawled and HTTP outcomes over the last N days, pages in Bing's index and inbound links (start vs end), URLs with crawl issues, sitemaps Bing knows with status, URL count and last read, the top pages by inbound links, and the URL submission quota. A sitemap with an old lastRead: bing_submit_sitemap. Changed URLs: indexnow_submit.",
+      description: "How Bingbot sees a site over the last N days: signals (crawl stopped, index shrinking, missing or stale sitemap), totals of daily counts (pages crawled, errors, 4xx), pageStates (Bing's running count of known pages by last response: 2xx, 301, 5xx, robots-blocked; start vs end, not addable across days), pages in the index and inbound links (start vs end), URLs with crawl issues, sitemaps with status, URL count and last read, top pages by inbound links, URL submission quota. Stale sitemap: bing_submit_sitemap. Changed URLs: indexnow_submit.",
       inputSchema: {
         siteUrl: siteParam,
         days: z.number().int().min(1).max(180).default(30).describe("Look-back window for the crawl statistics."),
@@ -379,11 +442,14 @@ export function registerBingTools(server: McpServer) {
         issueFlags: r.Issues,
         inLinks: r.InLinks as number | undefined,
       }));
+      const summary = summarizeCrawl(crawl ?? [], start, end);
+      const sitemaps = (feeds ?? []).map(feedRow);
       return {
         site,
-        crawl: summarizeCrawl(crawl ?? [], start, end),
+        signals: crawlSignals(summary, sitemaps, end),
+        crawl: summary,
         crawlIssues: { count: issueRows.length, urls: issueRows.slice(0, 100) },
-        sitemaps: (feeds ?? []).map(feedRow),
+        sitemaps,
         inboundLinksByPage: links ? { pagesOfResults: links.TotalPages ?? 0, top: (links.Links ?? []).slice(0, 20).map((l) => ({ url: l.Url, links: l.Count })) } : null,
         urlSubmissionQuota: quota ? { daily: quota.DailyQuota, monthly: quota.MonthlyQuota } : null,
       };

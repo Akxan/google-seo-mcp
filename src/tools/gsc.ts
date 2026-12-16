@@ -381,7 +381,7 @@ export function registerSearchConsoleTools(server: McpServer) {
     {
       title: "Inspect a URL (index status)",
       description:
-        "Run the URL Inspection API for a page: index status, last crawl time, canonical selection, robots.txt state, mobile usability, rich results and AMP status. Quota: ~2000 calls/day per property.",
+        "Run the URL Inspection API for one page: index status, last crawl time, canonical selection, robots.txt state, mobile usability, rich results and AMP status. Several pages: gsc_index_coverage (urls) checks them in one call. Quota: ~2000 calls/day per property.",
       inputSchema: {
         siteUrl,
         inspectionUrl: z.string().url().describe("Full URL of the page to inspect. Must belong to the property."),

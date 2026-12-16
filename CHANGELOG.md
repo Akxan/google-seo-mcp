@@ -4,7 +4,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-16
+
+### Fixed
+- `bing_crawl_status` added up numbers that are not daily counts. Bing's crawl statistics put two kinds of figures in one daily row: what it did that day (pages crawled, crawl errors, 4xx, timeouts) and how many known pages are in a state on that day (2xx, 301, 302, 5xx, blocked by robots.txt, other codes). The second kind was summed over the window like the first, so a 250-page site showed 25,933 under `code2xx`. `totals` now holds only the daily counts, and the running counts are in `pageStates` with their value at the start and end of the window. Checked against the raw rows of six sites: the running counts barely move from day to day and never drop to zero, even for a site Bing had not fetched in six weeks.
+
+### Added
+- `bing_crawl_status` returns `signals`: plain sentences for what a reader would otherwise have to spot in a hundred daily rows. Bing fetched nothing for two weeks or more (and whether it logged errors meanwhile, which means it cannot reach the site), the index lost a tenth of its pages, no sitemap is registered, or a sitemap has not been read for 30 days.
+- `github_list_dir` takes `recursive` and returns every file below a path in one call (path and size). In three months of production logs 260 of 327 directory listings came in runs of three or more, a client walking a tree one folder at a time, up to 16 calls in a row. A 540-file repository comes back in one reply of about 47 KB.
+- `wp_get_post` takes `ids` to read up to 20 posts in one call. Each post that does not exist carries its own `error`, and very long content is cut with a note so that all posts fit the reply.
+
 ### Changed
+- `wp_get_post` starts WordPress once instead of three times. Every `wp` command boots WordPress, about 1.2 seconds on a shared host, and reading a post ran three of them; clients that read five posts side by side waited about 10 seconds for each. One post now takes about 2 seconds and five in one call about the same. The reply for a single post is unchanged, field for field.
+- `gsc_inspect_url` points to `gsc_index_coverage` for several URLs. Clients were inspecting up to 17 pages one call at a time, 6.6 seconds each, while the batch tool does them in one.
 - `bing_url_info` tells the caller that Bing's longer refusal lasts half an hour or more (measured: one lookup every 90 seconds was refused 17 times in a row), so asking again within minutes is pointless.
 
 ## [0.19.1] - 2026-12-16
@@ -345,7 +357,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.1...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.2...HEAD
+[0.19.2]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.17.0...v0.18.0
