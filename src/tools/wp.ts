@@ -11,7 +11,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
-import { heartbeat, tool } from "../util.js";
+import { heartbeat, tool, withImages } from "../util.js";
 import { imageOptionShape, renderImageOutputs, type ImageOptions } from "./github.js";
 import { fetchWithTimeout } from "./web.js";
 
@@ -656,7 +656,9 @@ export function registerWordPressTools(server: McpServer, sites: WpSite[]) {
         focus: imageOptionShape.focus,
         format: imageOptionShape.format,
         quality: imageOptionShape.quality,
-        dryRun: z.boolean().default(false).describe("Fetch and convert, report dimensions and bytes, upload nothing."),
+        rotate: imageOptionShape.rotate,
+        crop: imageOptionShape.crop,
+        dryRun: z.boolean().default(false).describe("Fetch and convert, report dimensions and bytes and show preview images, upload nothing."),
       },
     },
     tool(async (a) => {
@@ -665,10 +667,10 @@ export function registerWordPressTools(server: McpServer, sites: WpSite[]) {
       const res = await fetchWithTimeout(a.sourceUrl, { headers: { "User-Agent": "google-seo-mcp image fetch" } }, 60_000, { maxBytes: 40 * 1024 * 1024 });
       if (!res.ok) throw new Error(`Could not fetch ${a.sourceUrl}: HTTP ${res.status}`);
       const src = Buffer.from(await res.arrayBuffer());
-      const opts: ImageOptions = { path: a.filename, width: a.width, height: a.height, focus: a.focus, format: a.format, quality: a.quality };
-      const { source, outputs, notes } = await renderImageOutputs(src, opts);
+      const opts: ImageOptions = { path: a.filename, width: a.width, height: a.height, focus: a.focus, format: a.format, quality: a.quality, rotate: a.rotate, crop: a.crop, preview: a.dryRun };
+      const { source, outputs, notes, previews } = await renderImageOutputs(src, opts);
       const out = outputs[0];
-      if (a.dryRun) return { site: site.name, dryRun: true, source, wouldUpload: { filename: a.filename, width: out.width, height: out.height, bytes: out.bytes }, notes };
+      if (a.dryRun) return withImages({ site: site.name, dryRun: true, source, wouldUpload: { filename: a.filename, width: out.width, height: out.height, bytes: out.bytes }, notes }, previews);
       // Pipe the bytes over stdin: base64 on the command line would blow the argv limit.
       const php = `$raw = file_get_contents('php://stdin'); $bytes = base64_decode($raw); $tmp = wp_tempnam(${shq(a.filename)}); file_put_contents($tmp, $bytes); $file = ['name' => ${shq(a.filename)}, 'tmp_name' => $tmp]; require_once ABSPATH . 'wp-admin/includes/media.php'; require_once ABSPATH . 'wp-admin/includes/file.php'; require_once ABSPATH . 'wp-admin/includes/image.php'; $id = media_handle_sideload($file, ${a.attachToPost ?? 0}); if (is_wp_error($id)) { echo json_encode(['error' => $id->get_error_message()]); exit(1); } update_post_meta($id, '_wp_attachment_image_alt', ${shq(a.alt)}); $post = ['ID' => $id]; ${a.title ? `$post['post_title'] = ${shq(a.title)};` : ""} ${a.caption ? `$post['post_excerpt'] = ${shq(a.caption)};` : ""} if (count($post) > 1) wp_update_post($post); ${a.setFeatured && a.attachToPost ? `set_post_thumbnail(${a.attachToPost}, $id);` : ""} echo json_encode(['id' => $id, 'url' => wp_get_attachment_url($id), 'file' => get_attached_file($id)]);`;
       const r = await ssh(site, `cd ${shq(site.path)} && wp eval ${shq(php)}`, out.base64);

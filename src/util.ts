@@ -60,10 +60,28 @@ export function fitResult(data: unknown, max = MAX_RESULT_CHARS): { data: unknow
   return { data: clone, truncated: notes.length ? `Result truncated to fit ${max} chars (${notes.join("; ")}). Narrow the request (smaller limit/top, fewer dimensions, a filter, or pagination) to see more.` : undefined };
 }
 
+const IMAGES = Symbol("images");
+
+/** An image a tool hands to the model (a screenshot, a preview), announced by a one-line label. */
+export interface ResultImage { label: string; data: string; mimeType: string }
+
+/**
+ * Attach images to a tool's result object. They travel as MCP image blocks after the JSON text, each
+ * preceded by its label, so the model can look at them. Stored under a symbol: JSON.stringify and the
+ * size guard never see the base64, and only images the server produced itself ever reach this path.
+ */
+export function withImages<T extends object>(data: T, images: ResultImage[]): T {
+  if (images.length) Object.defineProperty(data, IMAGES, { value: images, enumerable: false });
+  return data;
+}
+
 export function ok(data: unknown): CallToolResult {
+  const images = data && typeof data === "object" ? (data as { [IMAGES]?: ResultImage[] })[IMAGES] : undefined;
   const fitted = fitResult(data);
   const payload = fitted.truncated && fitted.data && typeof fitted.data === "object" ? { ...(fitted.data as object), _truncated: fitted.truncated } : fitted.data;
-  return { content: [{ type: "text", text: JSON.stringify(payload) }] };
+  const content: CallToolResult["content"] = [{ type: "text", text: JSON.stringify(payload) }];
+  for (const img of images ?? []) content.push({ type: "text", text: img.label }, { type: "image", data: img.data, mimeType: img.mimeType });
+  return { content };
 }
 
 export function fail(err: unknown): CallToolResult {

@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import sharp from "sharp";
-import { heartbeat, MAX_RESULT_CHARS, tool } from "../util.js";
+import { heartbeat, MAX_RESULT_CHARS, tool, withImages, type ResultImage } from "../util.js";
 import { fetchWithTimeout } from "./web.js";
 import { currentRequest } from "../google.js";
 
@@ -532,16 +532,55 @@ export const imageOptionShape = {
   format: z.enum(IMAGE_FORMATS).default("webp"),
   quality: z.number().int().min(1).max(100).default(82),
   variants: z.array(z.object({ path: z.string(), width: z.number().int().min(16).max(8000), height: z.number().int().min(16).max(8000).optional() })).max(5).optional().describe("Extra outputs from the same source (same format/quality/focus), e.g. a 1000×562 card version."),
+  rotate: z.number().min(-360).max(360).optional().describe("Rotate clockwise by this many degrees (after the photo's own EXIF orientation), e.g. -8 to straighten a tilted shot. An angle that is not a multiple of 90 opens white corners: crop them away."),
+  crop: z.object({ left: z.number().min(0).max(1), top: z.number().min(0).max(1), width: z.number().gt(0).max(1), height: z.number().gt(0).max(1) }).optional().describe("Keep only this part of the (rotated) image, as fractions of its width and height, before width/height resizing, e.g. {left:0.1,top:0.45,width:0.8,height:0.3}. Read the fractions off the 10% grid in a dryRun preview."),
 };
-export interface ImageOptions { path: string; width?: number; height?: number; focus: "attention" | "centre"; format: (typeof IMAGE_FORMATS)[number]; quality: number; variants?: { path: string; width: number; height?: number }[] }
+export interface CropBox { left: number; top: number; width: number; height: number }
+export interface ImageOptions { path: string; width?: number; height?: number; focus: "attention" | "centre"; format: (typeof IMAGE_FORMATS)[number]; quality: number; variants?: { path: string; width: number; height?: number }[]; rotate?: number; crop?: CropBox; preview?: boolean }
 export interface RenderedImage { path: string; width: number; height: number; bytes: number; base64: string }
 
-/** Decode, orient, resize/crop and encode one source image into the main output plus variants. */
-export async function renderImageOutputs(src: Buffer, o: ImageOptions): Promise<{ source: { bytes: number; width: number; height: number; format?: string }; outputs: RenderedImage[]; notes: string[] }> {
+/** A fractional crop (0-1 of width and height) as a pixel rectangle inside a width×height image, clamped to it. Pure, for tests. */
+export function cropPixels(width: number, height: number, c: CropBox): { left: number; top: number; width: number; height: number } {
+  const left = Math.min(width - 1, Math.round(c.left * width)), top = Math.min(height - 1, Math.round(c.top * height));
+  const w = Math.min(width - left, Math.round(c.width * width)), h = Math.min(height - top, Math.round(c.height * height));
+  if (w < 1 || h < 1) throw new Error(`crop leaves nothing of the ${width}×${height} image: check left/top/width/height.`);
+  return { left, top, width: w, height: h };
+}
+
+const PREVIEW_MAX = 800;
+
+/** A JPEG preview no larger than PREVIEW_MAX, optionally with grid lines every 10% (darker at 50%) to read crop fractions from. */
+async function previewOf(img: Buffer, grid: boolean): Promise<string> {
+  const { data, info } = await sharp(img, { failOn: "none" }).resize({ width: PREVIEW_MAX, height: PREVIEW_MAX, fit: "inside", withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality: 75 }).toBuffer({ resolveWithObject: true });
+  if (!grid) return data.toString("base64");
+  const lines: string[] = [];
+  for (let i = 1; i < 10; i++) {
+    const x = Math.round((info.width * i) / 10), y = Math.round((info.height * i) / 10), s = i === 5 ? 'stroke="#e00000" stroke-width="2"' : 'stroke="#ff3030" stroke-width="1" stroke-dasharray="6 4"';
+    lines.push(`<line x1="${x}" y1="0" x2="${x}" y2="${info.height}" ${s}/>`, `<line x1="0" y1="${y}" x2="${info.width}" y2="${y}" ${s}/>`);
+  }
+  const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${info.width}" height="${info.height}">${lines.join("")}</svg>`);
+  return (await sharp(data).composite([{ input: svg }]).jpeg({ quality: 75 }).toBuffer()).toString("base64");
+}
+
+/** Decode, orient, optionally rotate and crop, then resize and encode one source image into the main output plus variants. */
+export async function renderImageOutputs(src: Buffer, o: ImageOptions): Promise<{ source: { bytes: number; width: number; height: number; format?: string }; outputs: RenderedImage[]; notes: string[]; previews: ResultImage[] }> {
   const meta = await sharp(src, { failOn: "none" }).metadata();
   if (!meta.width || !meta.height) throw new Error("Not a decodable image.");
+  // Rotation and crop happen once, losslessly, before any output is resized or encoded. sharp applies
+  // only one rotate() per pipeline, so the EXIF orientation is baked in first.
+  let base = src;
+  let rotated: Buffer | undefined;
+  if (o.rotate || o.crop) {
+    base = await sharp(src, { failOn: "none" }).rotate().png().toBuffer();
+    if (o.rotate) base = await sharp(base).rotate(o.rotate, { background: "#ffffff" }).png().toBuffer();
+    rotated = base;
+    if (o.crop) {
+      const m = await sharp(base).metadata();
+      base = await sharp(base).extract(cropPixels(m.width!, m.height!, o.crop)).png().toBuffer();
+    }
+  }
   const render = async (path: string, width?: number, height?: number): Promise<RenderedImage> => {
-    let img = sharp(src, { failOn: "none" }).rotate();
+    let img = sharp(base, { failOn: "none" }).rotate();
     if (width || height) img = img.resize({ width, height, fit: width && height ? "cover" : "inside", position: o.focus === "attention" ? sharp.strategy.attention : "centre", withoutEnlargement: true });
     const out = await img.toFormat(o.format, { quality: o.quality }).toBuffer({ resolveWithObject: true });
     return { path: path.replace(/^\//, ""), width: out.info.width, height: out.info.height, bytes: out.info.size, base64: out.data.toString("base64") };
@@ -549,7 +588,18 @@ export async function renderImageOutputs(src: Buffer, o: ImageOptions): Promise<
   const outputs = [await render(o.path, o.width, o.height), ...(await Promise.all((o.variants ?? []).map((v) => render(v.path, v.width, v.height))))];
   const notes: string[] = [];
   if (o.width && meta.width < o.width) notes.push(`Source is only ${meta.width}px wide, output was not upscaled.`);
-  return { source: { bytes: src.length, width: meta.width, height: meta.height, format: meta.format }, outputs, notes };
+  // dryRun previews let the model check rotation and crop by eye. Without a crop, the whole (oriented,
+  // rotated) image comes first with a 10% grid, so the crop fractions can be read off it.
+  const previews: ResultImage[] = [];
+  if (o.preview) {
+    if (!o.crop) {
+      const whole = rotated ?? (await sharp(src, { failOn: "none" }).rotate().png().toBuffer());
+      previews.push({ label: `Whole image${o.rotate ? ` after rotating ${o.rotate}°` : ""}, red grid every 10% (solid line at 50%): read crop fractions from it.`, data: await previewOf(whole, true), mimeType: "image/jpeg" });
+    }
+    const main = outputs[0];
+    previews.push({ label: `Result ${main.path}: ${main.width}×${main.height}${main.width > PREVIEW_MAX || main.height > PREVIEW_MAX ? " (preview scaled down)" : ""}.`, data: await previewOf(Buffer.from(main.base64, "base64"), false), mimeType: "image/jpeg" });
+  }
+  return { source: { bytes: src.length, width: meta.width, height: meta.height, format: meta.format }, outputs, notes, previews };
 }
 
 export function registerGitHubTools(server: McpServer) {
@@ -794,7 +844,7 @@ export function registerGitHubTools(server: McpServer) {
         path: z.string().describe("Destination path in the repo, e.g. 'public/assets/img/blog/cover.webp'."),
         ...imageOptionShape,
         createBranch: z.boolean().default(false),
-        dryRun: z.boolean().default(false).describe("Fetch and convert, report dimensions and bytes, commit nothing."),
+        dryRun: z.boolean().default(false).describe("Fetch and convert, report dimensions and bytes and show preview images, commit nothing."),
       },
     },
     tool(async (a) => {
@@ -802,10 +852,10 @@ export function registerGitHubTools(server: McpServer) {
       if (!res.ok) throw new Error(`Source image returned HTTP ${res.status}.`);
       const src = Buffer.from(await res.arrayBuffer());
       if (src.length > 40 * 1024 * 1024) throw new Error("Source image is larger than 40 MB.");
-      const { source: meta, outputs, notes } = await renderImageOutputs(src, a);
+      const { source: meta, outputs, notes, previews } = await renderImageOutputs(src, { ...a, preview: a.dryRun });
       const report = outputs.map(({ base64: _b, ...rest }) => rest);
       const source = { url: a.sourceUrl, ...meta };
-      if (a.dryRun) return { dryRun: true, source, outputs: report, notes, note: "No commit was made." };
+      if (a.dryRun) return withImages({ dryRun: true, source, outputs: report, notes, note: "No commit was made. Look at the preview images below before committing." }, previews);
       const done = await commitBlobs(a.repo, a.branch, a.message, outputs.map((o) => ({ path: o.path, base64: o.base64 })), a.createBranch);
       return { repo: a.repo, branch: a.branch, ...done, source, outputs: report, notes };
     }),

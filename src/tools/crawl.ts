@@ -321,9 +321,10 @@ export function registerCrawlTools(server: McpServer) {
     {
       title: "Keyword ideas from Google Autocomplete",
       description:
-        "Expand a seed keyword using Google Autocomplete suggestions (free, no key): the seed itself, question prefixes (how/what/why/best/cómo/qué...), and optionally a-z suffix expansion. Set language (hl) and country (gl) to match the market, e.g. hl='es', gl='es' or hl='en', gl='gb'. Returns deduplicated suggestions grouped by prefix, useful for long-tail and FAQ ideas.",
+        "Expand seed keywords using Google Autocomplete suggestions (free, no key): the seed itself, question prefixes (how/what/why/best/cómo/qué...), and optionally a-z suffix expansion. Set language (hl) and country (gl) to match the market, e.g. hl='es', gl='es' or hl='en', gl='gb'. Pass several related seeds at once in seeds (one call instead of one per keyword); the reply then lists suggestions per seed plus those shared by two or more. Useful for long-tail and FAQ ideas.",
       inputSchema: {
-        seed: z.string().min(2),
+        seed: z.string().min(2).optional().describe("One keyword to expand."),
+        seeds: z.array(z.string().min(2)).max(10).optional().describe("Several keywords to expand in one call (up to 10, together with seed). Keep alphabet off for more than a couple: each seed costs 13+ requests, 39 with alphabet."),
         hl: z.string().default("en").describe("Interface language code."),
         gl: z.string().default("us").describe("Country code."),
         questions: z.boolean().default(true),
@@ -331,7 +332,10 @@ export function registerCrawlTools(server: McpServer) {
         extraPrefixes: z.array(z.string()).optional().describe("Custom prefixes/suffix words to combine with the seed."),
       },
     },
-    tool(async (a) => {
+    tool(async (a, extra) => {
+      const seeds = [...new Set([...(a.seed ? [a.seed] : []), ...(a.seeds ?? [])].map((s) => s.trim()).filter((s) => s.length >= 2))];
+      if (!seeds.length) throw new Error("Give a keyword in seed, or several in seeds.");
+      if (seeds.length > 10) throw new Error(`At most 10 seeds per call (got ${seeds.length}); split them over several calls.`);
       const prefixesByLang: Record<string, string[]> = {
         en: ["how", "what", "why", "when", "where", "which", "is", "can", "best", "vs", "near", "cheap", "price"],
         es: ["cómo", "qué", "por qué", "cuándo", "dónde", "cuál", "es", "mejor", "precio", "barato", "cerca de", "vs"],
@@ -351,8 +355,14 @@ export function registerCrawlTools(server: McpServer) {
         ko: ["어떻게", "왜", "언제", "어디", "추천", "가격", "방법"],
       };
       const prefixes = a.questions ? (prefixesByLang[a.hl.toLowerCase()] ?? prefixesByLang[a.hl.split("-")[0].toLowerCase()] ?? prefixesByLang.en) : [];
-      const queries: { label: string; q: string }[] = [{ label: "seed", q: a.seed }, ...prefixes.map((p) => ({ label: p, q: `${p} ${a.seed}` })), ...(a.extraPrefixes ?? []).map((p) => ({ label: p, q: `${p} ${a.seed}` }))];
-      if (a.alphabet) for (const c of "abcdefghijklmnopqrstuvwxyz") queries.push({ label: `+${c}`, q: `${a.seed} ${c}` });
+      const queriesFor = (seed: string) => {
+        const q: { seed: string; label: string; q: string }[] = [{ seed, label: "seed", q: seed }, ...prefixes.map((p) => ({ seed, label: p, q: `${p} ${seed}` })), ...(a.extraPrefixes ?? []).map((p) => ({ seed, label: p, q: `${p} ${seed}` }))];
+        if (a.alphabet) for (const c of "abcdefghijklmnopqrstuvwxyz") q.push({ seed, label: `+${c}`, q: `${seed} ${c}` });
+        return q;
+      };
+      const queries = seeds.flatMap(queriesFor);
+      // Autocomplete is free but not unlimited; a burst far beyond this starts coming back empty.
+      if (queries.length > 200) throw new Error(`That is ${queries.length} Autocomplete requests (${seeds.length} seeds${a.alphabet ? " with alphabet" : ""}); the limit is 200 per call. Use fewer seeds or turn alphabet off.`);
       const fetchSuggest = async (q: string): Promise<string[]> => {
         const url = `https://suggestqueries.google.com/complete/search?client=firefox&hl=${encodeURIComponent(a.hl)}&gl=${encodeURIComponent(a.gl)}&q=${encodeURIComponent(q)}`;
         const res = await fetchWithTimeout(url, { headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36" } }, 15_000);
@@ -360,11 +370,39 @@ export function registerCrawlTools(server: McpServer) {
         const data = (await res.json()) as [string, string[]];
         return Array.isArray(data?.[1]) ? data[1] : [];
       };
-      const groups = await mapLimit(queries, 4, async ({ label, q }) => ({ label, query: q, suggestions: await fetchSuggest(q) }));
-      const all = new Set<string>();
-      for (const g of groups) for (const s of g.suggestions) all.add(s.toLowerCase());
-      const questions = [...all].filter((s) => isQuestion(s));
-      return { seed: a.seed, hl: a.hl, gl: a.gl, requests: groups.length, uniqueSuggestions: all.size, questions, groups: groups.filter((g) => g.suggestions.length), all: [...all] };
+      const stop = heartbeat(extra, `expanding ${seeds.length} seed${seeds.length > 1 ? "s" : ""}`);
+      let groups: { seed: string; label: string; query: string; suggestions: string[] }[];
+      try {
+        groups = await mapLimit(queries, 4, async ({ seed, label, q }) => ({ seed, label, query: q, suggestions: await fetchSuggest(q) }));
+      } finally {
+        stop();
+      }
+      const summarize = (gs: typeof groups) => {
+        const all = new Set<string>();
+        for (const g of gs) for (const s of g.suggestions) all.add(s.toLowerCase());
+        return { all: [...all], questions: [...all].filter((s) => isQuestion(s)) };
+      };
+      if (seeds.length === 1) {
+        const { all, questions } = summarize(groups);
+        return { seed: seeds[0], hl: a.hl, gl: a.gl, requests: groups.length, uniqueSuggestions: all.length, questions, groups: groups.filter((g) => g.suggestions.length).map(({ seed: _s, ...g }) => g), all };
+      }
+      const bySeed = seeds.map((seed) => ({ seed, ...summarize(groups.filter((g) => g.seed === seed)) }));
+      return { seeds, hl: a.hl, gl: a.gl, requests: groups.length, ...multiSeedSummary(bySeed) };
     }),
   );
+}
+
+/**
+ * Combine per-seed Autocomplete results: totals, the union of questions, and the suggestions that two or
+ * more seeds share (demand that overlaps, often the best single page to write). Pure, for tests.
+ */
+export function multiSeedSummary(bySeed: { seed: string; all: string[]; questions: string[] }[]) {
+  const seen = new Map<string, number>();
+  for (const s of bySeed) for (const x of s.all) seen.set(x, (seen.get(x) ?? 0) + 1);
+  return {
+    uniqueSuggestions: seen.size,
+    questions: [...new Set(bySeed.flatMap((s) => s.questions))],
+    shared: [...seen].filter(([, n]) => n > 1).sort((x, y) => y[1] - x[1]).map(([x, n]) => ({ suggestion: x, seeds: n })),
+    bySeed: bySeed.map((s) => ({ seed: s.seed, uniqueSuggestions: s.all.length, questions: s.questions, all: s.all })),
+  };
 }

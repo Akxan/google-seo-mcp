@@ -12,7 +12,8 @@ import { imageSize, disableTypes } from "image-size";
 // whatever host is being audited, so the parsers that can loop forever on crafted input stay off.
 disableTypes(["icns", "jxl", "jxl-stream", "heif"]);
 import type { McpServer } from "@modelcontextprotocol/server";
-import { heartbeat, round, tool } from "../util.js";
+import sharp from "sharp";
+import { heartbeat, round, tool, withImages, type ResultImage } from "../util.js";
 import { safeFetch } from "../net.js";
 import { countWords, displayWidth } from "../text.js";
 
@@ -719,10 +720,14 @@ export function registerWebTools(server: McpServer) {
         topOpportunities: z.number().int().min(0).max(20).default(8),
         locale: z.string().optional().describe("Language of the audit titles and descriptions, e.g. 'es', 'en', 'pt-BR'. Default 'en'."),
         maxFailedAudits: z.number().int().min(0).max(50).default(15).describe("Failed audits to list per category."),
+        screenshot: z.boolean().default(false).describe("Also attach the page as Lighthouse rendered it, cut into screen-high images (412 px wide on mobile), to check the layout by eye: clipped or overflowing text, overlapping elements, a banner covering content, broken images. About 450 tokens per mobile screen."),
+        screens: z.number().int().min(1).max(20).default(6).describe("With screenshot: how many screens to attach, starting at startScreen."),
+        startScreen: z.number().int().min(1).default(1).describe("With screenshot: first screen to attach. Page through a long page with a second call; Google caches the run briefly, so it returns fast."),
       },
     },
     tool(async (a, extra) => {
       const stop = heartbeat(extra, "waiting for PageSpeed Insights");
+      const images: ResultImage[] = [];
       try {
       const run = async (strategy: "mobile" | "desktop") => {
         const params = new URLSearchParams({ url: a.url, strategy });
@@ -762,8 +767,26 @@ export function registerWebTools(server: McpServer) {
         // PSI returns an empty loadingExperience (or origin_fallback) when the URL has too little CrUX traffic.
         const pageField = originFallback ? null : extractFieldData(data.loadingExperience);
         const originField = extractFieldData(data.originLoadingExperience);
+        let screenshot: Record<string, unknown> | undefined;
+        if (a.screenshot) {
+          const shot = lh?.fullPageScreenshot?.screenshot?.data;
+          if (!shot) screenshot = { error: "PageSpeed returned no full-page screenshot for this run; try again." };
+          else {
+            const t = await screenTiles(Buffer.from(shot.slice(shot.indexOf(",") + 1), "base64"), LIGHTHOUSE_SCREEN_HEIGHT[strategy], a.startScreen, a.screens);
+            images.push(...t.tiles.map((x) => ({ label: `${strategy} screenshot of ${a.url}: screen ${x.index} of ${t.total}`, data: x.data, mimeType: "image/jpeg" })));
+            screenshot = {
+              width: t.width, height: t.height, screens: t.total, attached: t.tiles.map((x) => x.index),
+              note: [
+                t.tiles.length ? undefined : `The page has only ${t.total} screens.`,
+                t.height >= WEBP_MAX_HEIGHT ? `The capture stops at ${WEBP_MAX_HEIGHT} px (a WebP limit); the bottom of the page is missing.` : undefined,
+                t.tiles.length && t.tiles[t.tiles.length - 1].index < t.total ? `More screens: call again with startScreen=${t.tiles[t.tiles.length - 1].index + 1}.` : undefined,
+              ].filter(Boolean).join(" ") || undefined,
+            };
+          }
+        }
         return {
           strategy,
+          screenshot,
           scores: Object.fromEntries(Object.entries(lh?.categories ?? {}).map(([k, v]) => [k, v.score == null ? null : Math.round(v.score * 100)])),
           lab: { lcpMs: Math.round(num("largest-contentful-paint") ?? -1), cls: round(num("cumulative-layout-shift"), 3), tbtMs: Math.round(num("total-blocking-time") ?? -1), fcpMs: Math.round(num("first-contentful-paint") ?? -1), speedIndexMs: Math.round(num("speed-index") ?? -1) },
           // Page-level CrUX is empty for low-traffic URLs; the origin block covers the whole site.
@@ -778,7 +801,7 @@ export function registerWebTools(server: McpServer) {
       };
       const strategies: ("mobile" | "desktop")[] = a.strategy === "both" ? ["mobile", "desktop"] : [a.strategy];
       const results = await Promise.all(strategies.map(run));
-      return { url: a.url, results };
+      return withImages({ url: a.url, results }, images);
       } finally {
         stop();
       }
@@ -901,6 +924,31 @@ export function registerWebTools(server: McpServer) {
   );
 }
 
+/** Height of Lighthouse's emulated viewport: a Moto G Power (412×823) on mobile, 1350×940 on desktop. */
+export const LIGHTHOUSE_SCREEN_HEIGHT = { mobile: 823, desktop: 940 } as const;
+/** WebP cannot be taller than this, so Lighthouse's full-page capture of a longer page stops here. */
+const WEBP_MAX_HEIGHT = 16383;
+
+/**
+ * Cut a full-page screenshot into screen-high JPEG tiles: screens start..start+count-1 (1-based). Captures
+ * wider than maxWidth (desktop, 1350 px) are scaled down, which costs the model fewer image tokens. Pure apart
+ * from sharp, for tests.
+ */
+export async function screenTiles(img: Buffer, screenHeight: number, start: number, count: number, maxWidth = 1024): Promise<{ width: number; height: number; total: number; tiles: { index: number; data: string }[] }> {
+  const meta = await sharp(img, { failOn: "none" }).metadata();
+  if (!meta.width || !meta.height) throw new Error("The screenshot could not be decoded.");
+  const { width, height } = meta;
+  const total = Math.ceil(height / screenHeight);
+  const tiles: { index: number; data: string }[] = [];
+  for (let i = start; i <= Math.min(total, start + count - 1); i++) {
+    const top = (i - 1) * screenHeight;
+    let piece = sharp(img, { failOn: "none" }).extract({ left: 0, top, width, height: Math.min(screenHeight, height - top) });
+    if (width > maxWidth) piece = piece.resize({ width: maxWidth });
+    tiles.push({ index: i, data: (await piece.jpeg({ quality: 72 }).toBuffer()).toString("base64") });
+  }
+  return { width, height, total, tiles };
+}
+
 export interface PsiLoadingExperience { overall_category?: string; origin_fallback?: boolean; metrics?: Record<string, { percentile: number; category: string }> }
 
 export interface PsiResponse {
@@ -910,6 +958,7 @@ export interface PsiResponse {
   lighthouseResult?: {
     lighthouseVersion?: string;
     configSettings?: { locale?: string };
+    fullPageScreenshot?: { screenshot?: { data?: string; width?: number; height?: number } };
     categories?: Record<string, { score?: number | null; auditRefs?: { id: string }[] }>;
     audits?: Record<string, { id: string; title: string; score?: number | null; scoreDisplayMode?: string; numericValue?: number; metricSavings?: Record<string, number>; details?: { type?: string; overallSavingsMs?: number } }>;
   };

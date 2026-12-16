@@ -3,7 +3,7 @@
  */
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
-import { tool } from "../util.js";
+import { tool, withImages, type ResultImage } from "../util.js";
 import { collectAttachments, collectBodyParts, decodeBodyPart, getGmail, header, htmlToText } from "../gmail.js";
 import { commitBlobs, imageOptionShape, renderImageOutputs } from "./github.js";
 
@@ -124,15 +124,16 @@ export function registerGmailTools(server: McpServer) {
       let outputs: { path: string; width?: number; height?: number; bytes: number; base64: string }[];
       let source: Record<string, unknown> = {};
       let notes: string[] = [];
+      let previews: ResultImage[] = [];
       if (a.convert && isImage) {
-        const r = await renderImageOutputs(src, a);
-        outputs = r.outputs; source = r.source; notes = r.notes;
+        const r = await renderImageOutputs(src, { ...a, preview: a.dryRun });
+        outputs = r.outputs; source = r.source; notes = r.notes; previews = r.previews;
       } else {
         if (a.convert && !isImage) notes.push("Not an image, committed as-is.");
         outputs = [{ path: a.path.replace(/^\//, ""), bytes: src.length, base64: src.toString("base64") }];
       }
       const report = outputs.map(({ base64: _b, ...rest }) => rest);
-      if (a.dryRun) return { dryRun: true, attachment, source, outputs: report, notes, note: "No commit was made." };
+      if (a.dryRun) return withImages({ dryRun: true, attachment, source, outputs: report, notes, note: previews.length ? "No commit was made. Look at the preview images below before committing." : "No commit was made." }, previews);
       const done = await commitBlobs(a.repo, a.branch, a.message, outputs.map((o) => ({ path: o.path, base64: o.base64 })), a.createBranch);
       return { repo: a.repo, branch: a.branch, ...done, attachment, source, outputs: report, notes };
     }),
