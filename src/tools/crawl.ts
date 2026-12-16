@@ -321,7 +321,7 @@ export function registerCrawlTools(server: McpServer) {
     {
       title: "Keyword ideas from Google Autocomplete",
       description:
-        "Expand seed keywords using Google Autocomplete suggestions (free, no key): the seed itself, question prefixes (how/what/why/best/cómo/qué...), and optionally a-z suffix expansion. Set language (hl) and country (gl) to match the market, e.g. hl='es', gl='es' or hl='en', gl='gb'. Pass several related seeds at once in seeds (one call instead of one per keyword); the reply then lists suggestions per seed plus those shared by two or more. Useful for long-tail and FAQ ideas.",
+        "Expand seed keywords using Google Autocomplete suggestions (free, no key): the seed itself, question prefixes (how/what/why/best/cómo/qué...), and optionally a-z suffix expansion. Set language (hl) and country (gl) to match the market, e.g. hl='es', gl='es' or hl='en', gl='gb'. Pass several related seeds at once in seeds (one call instead of one per keyword); the reply then lists suggestions per seed, plus the words that recur across seeds (sharedWords, seed words excluded) and any identical suggestions. Useful for long-tail and FAQ ideas.",
       inputSchema: {
         seed: z.string().min(2).optional().describe("One keyword to expand."),
         seeds: z.array(z.string().min(2)).max(10).optional().describe("Several keywords to expand in one call (up to 10, together with seed). Keep alphabet off for more than a couple: each seed costs 13+ requests, 39 with alphabet."),
@@ -393,16 +393,35 @@ export function registerCrawlTools(server: McpServer) {
 }
 
 /**
- * Combine per-seed Autocomplete results: totals, the union of questions, and the suggestions that two or
- * more seeds share (demand that overlaps, often the best single page to write). Pure, for tests.
+ * Combine per-seed Autocomplete results: totals, the union of questions, identical suggestions that two
+ * or more seeds return, and the words that recur across seeds. Autocomplete answers start with the seed,
+ * so different seeds rarely give the same full suggestion; the words they add ("free", "checklist",
+ * "near me") are what overlaps, and a word several seeds pull in is demand one page can serve. Seed words
+ * themselves are left out. Pure, for tests.
  */
 export function multiSeedSummary(bySeed: { seed: string; all: string[]; questions: string[] }[]) {
   const seen = new Map<string, number>();
   for (const s of bySeed) for (const x of s.all) seen.set(x, (seen.get(x) ?? 0) + 1);
+  const seedWords = new Set(bySeed.flatMap((s) => contentWords(s.seed)));
+  const words = new Map<string, { seeds: Set<number>; suggestions: number }>();
+  bySeed.forEach((s, i) => {
+    for (const x of s.all) for (const w of new Set(contentWords(x))) {
+      if (seedWords.has(w)) continue;
+      const e = words.get(w) ?? { seeds: new Set<number>(), suggestions: 0 };
+      e.seeds.add(i);
+      e.suggestions++;
+      words.set(w, e);
+    }
+  });
   return {
     uniqueSuggestions: seen.size,
     questions: [...new Set(bySeed.flatMap((s) => s.questions))],
     shared: [...seen].filter(([, n]) => n > 1).sort((x, y) => y[1] - x[1]).map(([x, n]) => ({ suggestion: x, seeds: n })),
+    sharedWords: [...words]
+      .filter(([, e]) => e.seeds.size > 1)
+      .sort((x, y) => y[1].seeds.size - x[1].seeds.size || y[1].suggestions - x[1].suggestions)
+      .slice(0, 30)
+      .map(([word, e]) => ({ word, seeds: e.seeds.size, suggestions: e.suggestions })),
     bySeed: bySeed.map((s) => ({ seed: s.seed, uniqueSuggestions: s.all.length, questions: s.questions, all: s.all })),
   };
 }

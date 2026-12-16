@@ -938,11 +938,14 @@ export async function screenTiles(img: Buffer, screenHeight: number, start: numb
   const meta = await sharp(img, { failOn: "none" }).metadata();
   if (!meta.width || !meta.height) throw new Error("The screenshot could not be decoded.");
   const { width, height } = meta;
-  const total = Math.ceil(height / screenHeight);
+  // A tail shorter than a quarter screen joins the last screen instead of coming back as a sliver
+  // (a 848 px page is one screen, not a screen plus a 25 px strip).
+  let total = Math.max(1, Math.ceil(height / screenHeight));
+  if (total > 1 && height - (total - 1) * screenHeight < screenHeight / 4) total--;
   const tiles: { index: number; data: string }[] = [];
   for (let i = start; i <= Math.min(total, start + count - 1); i++) {
     const top = (i - 1) * screenHeight;
-    let piece = sharp(img, { failOn: "none" }).extract({ left: 0, top, width, height: Math.min(screenHeight, height - top) });
+    let piece = sharp(img, { failOn: "none" }).extract({ left: 0, top, width, height: i === total ? height - top : screenHeight });
     if (width > maxWidth) piece = piece.resize({ width: maxWidth });
     tiles.push({ index: i, data: (await piece.jpeg({ quality: 72 }).toBuffer()).toString("base64") });
   }

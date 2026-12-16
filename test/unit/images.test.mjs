@@ -19,6 +19,15 @@ test("withImages sends images as labelled image blocks after the JSON, never ins
   assert.deepEqual(ok(withImages({ a: 1 }, [])).content, [{ type: "text", text: '{"a":1}' }]);
 });
 
+test("screenTiles folds a short tail into the last screen instead of a sliver", async () => {
+  const h = LIGHTHOUSE_SCREEN_HEIGHT.mobile;
+  const one = await screenTiles(await solid(412, h + 25), h, 1, 5);
+  assert.equal(one.total, 1);
+  assert.equal((await sharp(Buffer.from(one.tiles[0].data, "base64")).metadata()).height, h + 25);
+  assert.equal((await screenTiles(await solid(412, h + 300), h, 1, 5)).total, 2, "a real second screen stays separate");
+  assert.equal((await screenTiles(await solid(412, 400), h, 1, 5)).total, 1, "short page: one screen");
+});
+
 test("screenTiles cuts a full-page capture into screen-high tiles and pages through it", async () => {
   const page = await solid(412, 2000);
   const h = LIGHTHOUSE_SCREEN_HEIGHT.mobile;
@@ -55,6 +64,18 @@ test("renderImageOutputs rotates and crops before resizing, and previews only wh
   assert.deepEqual(tilted.previews.map((p) => p.label.split(" ")[0]), ["Whole", "Result"], "without a crop, the gridded whole image comes first");
   const grid = await sharp(Buffer.from(tilted.previews[0].data, "base64")).metadata();
   assert.ok(Math.max(grid.width, grid.height) <= 800, "previews are capped at 800 px");
+});
+
+test("multiSeedSummary finds the words seeds have in common, leaving out the seeds' own words", () => {
+  const r = multiSeedSummary([
+    { seed: "seo audit", all: ["seo audit free", "seo audit checklist", "seo audit tool"], questions: [] },
+    { seed: "seo tools", all: ["seo tools free", "seo tools checklist pdf", "free seo tools online"], questions: [] },
+    { seed: "keyword research", all: ["keyword research free", "keyword research online"], questions: [] },
+  ]);
+  assert.deepEqual(r.shared, [], "no identical suggestions across different seeds");
+  assert.deepEqual(r.sharedWords.map((w) => [w.word, w.seeds]), [["free", 3], ["checklist", 2], ["online", 2]]);
+  assert.equal(r.sharedWords[0].suggestions, 4, "free appears in four suggestions");
+  assert.ok(!r.sharedWords.some((w) => ["seo", "audit", "tools", "keyword", "research"].includes(w.word)), "seed words are excluded");
 });
 
 test("multiSeedSummary merges seeds and ranks suggestions they share", () => {

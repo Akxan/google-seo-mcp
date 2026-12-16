@@ -60,7 +60,7 @@
 | `hreflang_check` | 多语言互引、自引用、x-default、canonical 冲突核对 |
 | `compare_pages` | 与竞品页面并排对比字数、标题结构、schema，并给出内容差距词 |
 | `social_preview_check` | OG 与 Twitter 卡片校验，含图片尺寸与比例 |
-| `keyword_suggest` | Google 联想词扩展，含问句前缀与字母扩展；一次最多 10 个种子词，并列出它们共有的联想词 |
+| `keyword_suggest` | Google 联想词扩展，含问句前缀与字母扩展；一次最多 10 个种子词，并列出在多个种子的联想里反复出现的词 |
 | `gsc_site_snapshot` | 一次调用给全貌：与上一周期对比的总量、AI 摘要与 AI 模式占比、品牌词与非品牌词、期间的谷歌算法更新、Top 关键词与页面、设备国家分布、涨跌页面、每日曲线；dataState=all 可看到截至昨天的新鲜数据 |
 | `gsc_ctr_opportunities` | 已在首页但点击率低于基准的关键词与页面，估算改标题能多拿的点击 |
 | `seo_digest` | 定期体检：本期与上一周期比,总量、涨跌的页面与关键词、彻底不再带来点击的词,开头先用一句话说明发生了什么,赶上谷歌算法更新时一并点明;服务端也能按周自动生成并开成 GitHub issue |
