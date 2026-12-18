@@ -10,9 +10,11 @@
   one-line positioning, the clients or the integrations change. No tool count on purpose: it would go
   stale with every release.
 -->
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,100..900,0..100,0..1;1,9..144,100..900,0..100,0..1&display=block">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zhi+Mang+Xing&text=%E4%B8%8D%E4%B8%AD%E4%BA%91%E5%8F%AA%E5%8F%AF%E5%9C%A8%E5%A4%84%E5%AF%BB%E5%B1%B1%E6%AD%A4%E6%B7%B1%E7%9F%A5&display=block">
 <style>
+  /* The landing page's own font files (docs/assets/fonts/), so rendering the card needs no network. */
+  @font-face { font-family: "Fraunces"; font-style: normal; font-weight: 100 900; src: url("../docs/assets/fonts/fraunces.woff2") format("woff2"); }
+  @font-face { font-family: "Fraunces"; font-style: italic; font-weight: 100 900; src: url("../docs/assets/fonts/fraunces-italic.woff2") format("woff2"); }
+  @font-face { font-family: "Zhi Mang Xing"; font-weight: 400; src: url("../docs/assets/fonts/zhi-mang-xing.woff2") format("woff2"); }
   html, body { height: 100%; overflow: hidden; }
   body { margin: 0; color: #12181b; font-family: "Fraunces", Georgia, serif; -webkit-font-smoothing: antialiased; }
   ::-webkit-scrollbar { display: none; }

@@ -8,6 +8,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { toolsetOf } from "../dist/server.js";
+import { cssCoverage, pageGlyphs } from "./page-glyphs.mjs";
 
 const check = process.argv.includes("--check");
 const names = JSON.parse(fs.readFileSync(new URL("../test/tools.snap.json", import.meta.url), "utf8"));
@@ -72,6 +73,7 @@ sync("llms.txt", (s) => s.replace(/Node\.js [\d.]+\+/, `Node.js ${nodeMin}+`));
 const byArea = {};
 for (const n of names) (byArea[toolsetOf(n)] ??= []).push(n);
 const pageProblems = [];
+const fingerprint = (name) => createHash("sha256").update(fs.readFileSync(new URL(`../docs/assets/${name}`, import.meta.url))).digest("hex").slice(0, 8);
 function syncPage(file, s) {
   s = s.replace(/(data-count="([a-z0-9]+)"[^>]*>)\d+(?=<)/g, (m, open, key) => {
     const n = key === "total" ? total : byArea[key]?.length;
@@ -84,22 +86,24 @@ function syncPage(file, s) {
   });
   for (const key of Object.keys(byArea)) if (key !== "core" && !s.includes(`<!--tools:${key}-->`)) pageProblems.push(`${file}: toolset "${key}" has no area on the page`);
   for (const [, name] of s.matchAll(/data-tool>([^<]+)</g)) if (!names.includes(name)) pageProblems.push(`${file}: "${name}" is not a tool`);
-  // The page's own stylesheet and scripts carry a fingerprint of their content, so a browser that still has
-  // last week's copy fetches the new one as soon as the page changes (GitHub Pages lets it keep files for
-  // ten minutes, and a page running new markup against an old script is the kind of bug nobody can reproduce).
-  s = s.replace(/((?:\.\.\/)?assets\/(site\.css|site\.js|mist\.js))(?:\?v=[0-9a-f]+)?(?=")/g, (m, path, name) => {
-    const hash = createHash("sha256").update(fs.readFileSync(new URL(`../docs/assets/${name}`, import.meta.url))).digest("hex").slice(0, 8);
-    return `${path}?v=${hash}`;
-  });
-  // Noto Serif SC comes as a subset: exactly the CJK characters set in the display face (h1-h3 and .zs).
-  return s.replace(/(family=Noto\+Serif\+SC:[^&"]*&amp;text=)[^&"]*/g, (m, open) => {
-    const body = s.slice(s.indexOf("<body"));
-    const glyphs = new Set();
-    const collect = (html) => { for (const ch of html.replace(/<[^>]*>/g, "")) if (ch.codePointAt(0) >= 0x2e80) glyphs.add(ch); };
-    for (const [, , inner] of body.matchAll(/<(h[1-3])\b[^>]*>([\s\S]*?)<\/\1>/g)) collect(inner);
-    for (const [, , inner] of body.matchAll(/<(\w+)\b[^>]*\bclass="[^"]*\bzs\b[^"]*"[^>]*>([\s\S]*?)<\/\1>/g)) collect(inner);
-    return open + encodeURIComponent([...glyphs].sort().join(""));
-  });
+  // No font host: the pages serve their own fonts (scripts/fetch-fonts.mjs), so nothing here may load one.
+  if (/fonts\.(?:googleapis|gstatic)\.com/.test(s)) pageProblems.push(`${file}: loads a font from Google Fonts; the fonts are self-hosted in docs/assets/fonts/`);
+  // The page's own stylesheet, scripts and fonts carry a fingerprint of their content, so a browser that
+  // still has last week's copy fetches the new one as soon as the page changes (GitHub Pages lets it keep
+  // files for ten minutes, and new markup running against an old script is a bug nobody can reproduce).
+  return s.replace(/((?:\.\.\/)?assets\/((?:site\.css|site\.js|mist\.js)|fonts\/[\w-]+\.woff2))(?:\?v=[0-9a-f]+)?(?=")/g, (m, path, name) => `${path}?v=${fingerprint(name)}`);
+}
+// The stylesheet first: the fonts it points at get their fingerprints, and the pages then fingerprint it.
+sync("docs/assets/site.css", (s) => s.replace(/(fonts\/[\w-]+\.woff2)(?:\?v=[0-9a-f]+)?(?=")/g, (m, path) => `${path}?v=${fingerprint(path)}`));
+// Both Chinese faces are stored as subsets. Say so when a heading, the poem or the seal has gained a
+// character its subset does not hold: it would show in a fallback face, which is easy to miss by eye.
+{
+  const css = fs.readFileSync("docs/assets/site.css", "utf8"), { serif, brush } = pageGlyphs();
+  for (const [family, text] of [["Noto Serif SC", serif], ["Zhi Mang Xing", brush]]) {
+    const held = cssCoverage(css, family);
+    const absent = [...text].filter((ch) => !held.has(ch.codePointAt(0)));
+    if (absent.length) pageProblems.push(`docs/assets/fonts: the ${family} subset lacks ${absent.join("")}; run: node scripts/fetch-fonts.mjs`);
+  }
 }
 sync("docs/index.html", (s) => syncPage("docs/index.html", s.replace(/\b\d+ tools\b/g, `${total} tools`).replace(/Node\.js [\d.]+ or newer/g, `Node.js ${nodeMin} or newer`)));
 sync("docs/zh/index.html", (s) => syncPage("docs/zh/index.html", s.replace(/\d+ 个工具/g, `${total} 个工具`).replace(/需要 Node\.js [\d.]+ 或更高版本/g, `需要 Node.js ${nodeMin} 或更高版本`)));

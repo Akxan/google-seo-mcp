@@ -2,9 +2,9 @@
  * Render the repository's share image (1280x640) to docs/assets/social-preview.png.
  *   node scripts/social-preview.mjs
  * The image is a page, scripts/social-card.html, drawn with the landing page's own backdrop and typefaces
- * and photographed by headless Chrome (set CHROME_PATH if it is not in the usual place; the fonts come from
- * Google Fonts, so it needs the network). Edit the text in that file, run this, then upload the PNG under
- * Settings → General → Social preview: GitHub has no API for that step.
+ * and photographed by headless Chrome (set CHROME_PATH if it is not in the usual place). Edit the text in
+ * that file, run this, then upload the PNG under Settings → General → Social preview: GitHub has no API for
+ * that step.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -34,7 +34,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "social-card-"));
 const shot = path.join(tmp, "shot.png");
 try {
   // Its own throwaway profile, so it neither touches nor needs a browser that is already open. The
-  // virtual-time budget lets the fonts arrive and the backdrop's first frames draw before the shot. Taken
+  // virtual-time budget lets the fonts load and the backdrop's first frames draw before the shot. Taken
   // at twice the size and scaled down, which gives cleaner letter edges than a 1x screenshot.
   execFileSync(chrome, [
     "--headless=new", `--user-data-dir=${path.join(tmp, "profile")}`, "--no-first-run", "--hide-scrollbars",
