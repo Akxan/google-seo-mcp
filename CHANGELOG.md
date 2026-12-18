@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-18
+
+### Fixed
+- `bing_keyword_volume` lost a whole batch to a throttle that lifts by itself. Bing refuses keyword lookups for a short while after about 100 of them in a row (twice measured: the refusals began around the hundredth lookup and ended 15 to 30 seconds later). The tool retried for 14 seconds and then failed the call, so 20 keywords came back as one error. It now waits the block out: pauses of 5, 10, 15 and 20 seconds (50 in total), shared by the lookups running in parallel so they do not each wait separately, and a refusal only counts once those are used up. Tested by sending 160 lookups back to back: the sixth batch waited 30 seconds and returned all 20 keywords. The reply's note says when a call had to wait and for how long.
+
 ## [0.20.1] - 2026-12-18
 
 ### Fixed
@@ -374,7 +379,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.1...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.2...HEAD
+[0.20.2]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.1...v0.20.2
 [0.20.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.2...v0.20.0
 [0.19.2]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.1...v0.19.2

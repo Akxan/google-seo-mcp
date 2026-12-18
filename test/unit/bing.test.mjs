@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { aggregateBingStats, bingDate, bingErrorMessage, bingMarket, bingMs, bingTime, bingUrlState, crawlSignals, decodeIssues, matchBingSite, relatedKeywordRows, stopNote, summarizeCrawl, summarizeKeywordVolume, summarizeUrlScan, throttleWake, volumeRank, volumeSpike } from "../../dist/tools/bing.js";
+import { aggregateBingStats, bingDate, bingErrorMessage, bingMarket, bingMs, bingTime, bingUrlState, crawlSignals, decodeIssues, matchBingSite, relatedKeywordRows, stopNote, summarizeCrawl, summarizeKeywordVolume, summarizeUrlScan, throttleGate, throttleWake, volumeRank, volumeSpike, KEYWORD_THROTTLE_WAITS_MS } from "../../dist/tools/bing.js";
 import { toolsetOf, TOOLSETS } from "../../dist/server.js";
 
 const d = (iso) => `/Date(${Date.parse(iso)})/`;
@@ -282,4 +282,55 @@ test("keyword ranking counts a spike week as an ordinary one", () => {
   assert.ok(volumeRank(steady) > volumeRank(spiky));
   assert.equal(volumeRank({ keyword: "none", weeks: 0, exact: 0, broad: 0, noData: true }), 0);
   assert.equal(volumeRank({ keyword: "failed", weeks: 0, exact: 0, broad: 0, error: "x" }), 0);
+});
+
+// A clock that only moves when something sleeps, so the gate's waits can be read off exactly.
+function fakeClock() {
+  let t = 0; const slept = [];
+  return { now: () => t, slept, sleep: async (ms) => { const target = t + ms; slept.push(ms); await Promise.resolve(); t = Math.max(t, target); } };
+}
+class Refused extends Error {}
+const refusedTimes = (n, value = "ok") => { let calls = 0; const fn = async () => { calls++; if (calls <= n) throw new Refused("throttled"); return value; }; fn.calls = () => calls; return fn; };
+const isRefused = (e) => e instanceof Refused;
+
+test("throttle gate: no refusal means no waiting; other errors pass straight through", async () => {
+  const clock = fakeClock(), gate = throttleGate([5000, 10000], isRefused, clock.sleep, clock.now);
+  assert.equal(await gate.run(async () => 42), 42);
+  await assert.rejects(gate.run(async () => { throw new Error("bad market"); }), /bad market/);
+  assert.deepEqual(clock.slept, []);
+  assert.deepEqual(gate.stats(), { pauses: 0, waitedSeconds: 0 });
+});
+
+test("throttle gate: a refused call waits the scheduled pauses, then succeeds", async () => {
+  const clock = fakeClock(), gate = throttleGate([5000, 10000, 15000], isRefused, clock.sleep, clock.now);
+  const fn = refusedTimes(2);
+  assert.equal(await gate.run(fn), "ok");
+  assert.equal(fn.calls(), 3);
+  assert.deepEqual(clock.slept, [5000, 10000]);
+  assert.deepEqual(gate.stats(), { pauses: 2, waitedSeconds: 15 });
+});
+
+test("throttle gate: calls refused at the same moment share one pause", async () => {
+  const clock = fakeClock(), gate = throttleGate([5000, 10000, 15000], isRefused, clock.sleep, clock.now);
+  const fns = [refusedTimes(1, "a"), refusedTimes(1, "b"), refusedTimes(1, "c"), refusedTimes(1, "d")];
+  assert.deepEqual(await Promise.all(fns.map((fn) => gate.run(fn))), ["a", "b", "c", "d"]);
+  assert.equal(gate.stats().pauses, 1, "four refusals, one pause");
+  assert.equal(clock.now(), 5000, "everyone waited the same five seconds, not twenty");
+  assert.ok(fns.every((fn) => fn.calls() === 2));
+});
+
+test("throttle gate: when the pauses are used up the refusal is final, and later calls do not wait again", async () => {
+  const clock = fakeClock(), gate = throttleGate([5000, 10000], isRefused, clock.sleep, clock.now);
+  await assert.rejects(gate.run(refusedTimes(99)), Refused);
+  assert.equal(clock.now(), 15000);
+  assert.deepEqual(gate.stats(), { pauses: 2, waitedSeconds: 15 });
+  const before = clock.slept.length;
+  await assert.rejects(gate.run(refusedTimes(99)), Refused);
+  assert.equal(clock.slept.length, before, "a later call in the same batch fails at once");
+  assert.equal(await gate.run(async () => "fine"), "fine", "and a call Bing does answer still goes through");
+});
+
+test("keyword throttle schedule stays under a minute in total", () => {
+  const total = KEYWORD_THROTTLE_WAITS_MS.reduce((n, ms) => n + ms, 0);
+  assert.ok(total >= 30_000 && total <= 60_000, `waits add up to ${total} ms`);
 });

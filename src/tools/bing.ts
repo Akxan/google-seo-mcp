@@ -424,6 +424,34 @@ export function bingMarket(country?: string, language?: string): { country?: str
   return out;
 }
 
+/** Pauses, in order, when Bing throttles keyword lookups. The block seen in use lasted well under a minute. */
+export const KEYWORD_THROTTLE_WAITS_MS = [5_000, 10_000, 15_000, 20_000];
+
+/**
+ * Lets calls that Bing may throttle for a short while wait it out together. Every caller shares one
+ * schedule of pauses: the first to be refused starts a pause, the others refused in the same moment
+ * wait for that one instead of starting their own, and once the pauses are used up a refusal is final
+ * for everyone, so a batch never waits longer than the schedule adds up to.
+ */
+export function throttleGate(waits: number[], isThrottled: (e: unknown) => boolean, sleepFn: (ms: number) => Promise<unknown> = sleep, now: () => number = Date.now) {
+  let resumeAt = 0, pauses = 0, waitedMs = 0;
+  async function run<T>(fn: () => Promise<T>): Promise<T> {
+    for (;;) {
+      const wait = resumeAt - now();
+      if (wait > 0) await sleepFn(wait);
+      const tried = now();
+      try { return await fn(); } catch (e) {
+        if (!isThrottled(e)) throw e;
+        if (resumeAt > tried) continue; // someone refused alongside us already started a pause
+        if (pauses >= waits.length) throw e;
+        waitedMs += waits[pauses];
+        resumeAt = now() + waits[pauses++];
+      }
+    }
+  }
+  return { run, stats: () => ({ pauses, waitedSeconds: Math.round(waitedMs / 1000) }) };
+}
+
 /** Run fn over items, a few at a time, keeping the order. */
 async function inBatches<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];
@@ -524,11 +552,15 @@ export function registerBingTools(server: McpServer) {
       const relatedPeriod = { startDate: resolveDate("90daysAgo"), endDate: resolveDate("today") };
       const stop = heartbeat(extra, "Reading keyword volumes from Bing");
       try {
+        // Many lookups in a row (about 100 within half a minute) get refused for some tens of seconds.
+        // The gate waits that out; bingCall's own 2/4/8 s retries are off so the waiting happens once, here.
+        const gate = throttleGate(KEYWORD_THROTTLE_WAITS_MS, (e) => e instanceof BingThrottled);
+        const ask = <T>(method: string, params: Record<string, string | number>) => gate.run(() => bingCall<T>(method, params, undefined, { retryThrottle: false }));
         const fetchOne = async (keyword: string) => {
-          const rows = (await bingCall<KeywordWeek[]>("GetKeywordStats", { q: keyword, ...market })) ?? [];
+          const rows = (await ask<KeywordWeek[]>("GetKeywordStats", { q: keyword, ...market })) ?? [];
           const summary = summarizeKeywordVolume(keyword, rows);
           if (!a.related) return summary;
-          const rel = (await bingCall<{ Query?: string; Impressions?: number; BroadImpressions?: number }[]>("GetRelatedKeywords", { q: keyword, ...market, ...relatedPeriod })) ?? [];
+          const rel = (await ask<{ Query?: string; Impressions?: number; BroadImpressions?: number }[]>("GetRelatedKeywords", { q: keyword, ...market, ...relatedPeriod })) ?? [];
           return { ...summary, related: relatedKeywordRows(keyword, rel, a.relatedLimit) };
         };
         // The first keyword goes alone and its failure fails the call: a missing key or a market Bing
@@ -543,6 +575,7 @@ export function registerBingTools(server: McpServer) {
         const notes = [
           empty ? `${empty} of ${rows.length} keywords have no Bing data in this market: too few searches to report, not necessarily zero. Try a shorter phrase, another market, or omit country and language.` : "",
           spiked ? `${spiked} of ${rows.length} keywords had one week far above every other (see spike): their averages overstate a normal week, so quote medianExactPerWeek or spike.exactPerMonthWithout for them.` : "",
+          gate.stats().pauses ? `Bing throttled these lookups and the call waited ${gate.stats().waitedSeconds} s for it to lift; leave a minute between large batches.` : "",
         ].filter(Boolean);
         return {
           market: { country: market.country ?? "all", language: market.language ?? "all" },
