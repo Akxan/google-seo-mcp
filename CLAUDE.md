@@ -106,7 +106,7 @@ console.log(await c.callTool({ name: "gsc_list_sites", arguments: {} }));
 | 内容 | 由什么生成 | 校验 |
 |---|---|---|
 | 两份 README、`package.json` 与落地页（`docs/index.html`、`docs/zh/index.html`）的工具总数，README 的分组计数 | `npm run docs:sync` | `npm test` 跑 `sync-readme.mjs --check` |
-| 落地页每个领域下的工具名单（`<!--tools:gsc-->` 这类标记之间）、各领域与总数的数字（`data-count`）、中文页衬线字体的字符子集（Google Fonts 链接里的 `text=`） | 同上（`syncPage()`） | 同上；页面上用 `data-tool` 标出的名字不在工具清单里，或者某个工具集在页面上没有对应的领域，也会报错并点名 |
+| 落地页每个领域下的工具名单（`<!--tools:gsc-->` 这类标记之间）、各领域与总数的数字（`data-count`）、中文页衬线字体的字符子集（Google Fonts 链接里的 `text=`）、页面引用 `site.css`、`site.js`、`mist.js` 时带的内容指纹（`?v=…`，所以改了这三个文件之后必须跑一次 `npm run docs:sync`，否则 `npm test` 不过；浏览器因此不会拿旧脚本配新页面） | 同上（`syncPage()`） | 同上；页面上用 `data-tool` 标出的名字不在工具清单里，或者某个工具集在页面上没有对应的领域，也会报错并点名 |
 | 两份 README 正文里的 token 估算（`34k tokens`、`约 3.4 万 token`） | 同上，数据来自 `test/tools.size.json`（`test/smoke.mjs` 每次跑时写出，已 gitignore） | 同上 |
 | 文档里写的 Node 最低版本和 TypeScript 主版本（README 的 Tech stack 的 Runtime 行、中文 README、`CONTRIBUTING.md`、`llms.txt`、两个落地页） | 同上，从 `package.json` 的 `engines.node` 和 `devDependencies.typescript` 读 | 同上；某处改了措辞、同步对不上时也会报错并点名文件 |
 | 工具数徽章、Node 徽章、TypeScript 徽章 | shields 动态徽章直读 `test/tools.snap.json` 和 `package.json` | 无需 |
@@ -139,6 +139,12 @@ console.log(await c.callTool({ name: "gsc_list_sites", arguments: {} }));
 - 页面上只写能在 README 里核实的事实，不写评分、用户数这类没有依据的东西。改了 README 的定位、FAQ、安装步骤或安全措施，对照改这两页。安装区各客户端的代码照抄 README 的「Connect a client」。演示对话里的数字是编的，页面上写明了，站点只用 example.com；工具名一律写成 `<code data-tool>` 或 `<b data-tool>`，同步脚本据此校验它们真实存在。
 - 设计是第三版（前两版用户分别嫌「AI 味重」和「太素、没动画、字体千篇一律」）：意象取贾岛「只在此山中，云深不知处」，整页从清晨滚到黄昏，全页只有朱砂印一种彩色。字体三款，都从 Google Fonts 非阻塞加载：Fraunces（可变字体，大标题的字母在鼠标附近变粗）、Zhi Mang Xing（行书，诗句和印章）、Noto Serif SC（中文标题）；后两款用 `text=` 只取用到的字，改了中文标题跑一次 `npm run docs:sync` 子集就会重算。别换回系统默认字体或卡片式排版。
 - 动效全是增强，不能反过来挡内容：`<head>` 里一小段内联脚本给 `<html>` 加 `js`、`anim`、`intro` 三个类，`site.js` 四秒内没跑起来就自动撤掉，所以脚本加载失败时内容不会一直藏着；系统开了「减少动态效果」时只加 `js`（不钉住滚动、不播入场，墨圈直接画满）。改 `site.js` 之后正常、减少动态效果、禁用脚本三种情况都要看一眼：2026-12-18 就出过减少动态效果下启动函数同步执行、用到了后面才声明的变量，整段脚本中断的问题，所以启动那段故意放在文件最后。
+- **滚动要顺、手机要轻**（用户 2026-12-18 明确提的要求，改动效时别把它改回去）：
+  - 背景平时每秒画 30 帧；但页面两头（开头一屏半、结尾一屏多）山和太阳是跟着滚动走的，30 帧会和 60/120 帧的文字对不上、看着一顿一顿，所以这两段在滚动时逐帧画。能逐帧画，靠的是着色器里那两处 `continue`：够不着任何山脊的像素（大片天空、山沉下去之后的整个中段）直接跳过山和山脚雾的噪声，别当成多余的删掉。还跟不上显示器时自动降画布分辨率（下限 0.6 倍）；「显示器的节拍」取静止时帧间隔里较快的四分之一，**不能取见过的最短间隔**：迟到的一帧后面紧跟着一个极短的间隔，当天就被它骗得一路降到底。
+  - 画布高 `100lvh`，所有长度从画布量而不是 `innerHeight`；墨圈的进度从钉住的那一屏的高度量。手机地址栏收起弹出时因此不重设尺寸、山不跳。
+  - 鼠标滚轮和触控板由 `site.js` 做缓动（只在精确指针且允许动效时；触屏、键盘、滚动条、锚点都保持原生）。`html` 上有 `scroll-behavior: smooth`，所以脚本里滚动必须写 `behavior: "instant"`，否则每一帧都会触发一次浏览器自己的平滑滚动。
+  - `(pointer: coarse), (max-width: 820px)` 是手机档：入场只留位移和淡入、不带模糊，墨圈不套毛边滤镜（每滚一帧都要重算一遍），不用 `backdrop-filter`，背景画布用更少的像素；字重「呼吸」每三帧一次、手指在滚动时停。终端的标签在手机上是一行横向滑动的条。
+  - 验证：帧率用 `requestAnimationFrame` 的间隔量（在一台 120Hz 的机器上，改完后滚动时中位 8.3 毫秒，背景每帧都画且没降分辨率）。没有真机时，把页面装进 390 宽的 `srcdoc` iframe，并在最前面注入一段改写 `matchMedia` 的脚本（让 `pointer: fine` 为假、`pointer: coarse` 为真），手机档的样式和脚本分支就都能跑到；英文、中文、减少动态效果三种都要看有没有报错和横向溢出。
 - 改动只涉及 `docs/` 时不会触发服务器部署（部署工作流把 `docs/` 当文档）；Pages 自己的构建在仓库 Actions 里叫「pages build and deployment」，推送后一两分钟生效。
 - 项目页用不了自己的 `robots.txt`（要放在 `akxan.github.io` 根上，那不归这个仓库管），所以没有放。
 

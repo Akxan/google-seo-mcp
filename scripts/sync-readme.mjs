@@ -5,6 +5,7 @@
  *   node scripts/sync-readme.mjs --check  # exit 1 if anything is stale (used by `npm test`)
  * Group counts come from toolsetOf() in dist/server.js, so build first.
  */
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { toolsetOf } from "../dist/server.js";
 
@@ -83,6 +84,13 @@ function syncPage(file, s) {
   });
   for (const key of Object.keys(byArea)) if (key !== "core" && !s.includes(`<!--tools:${key}-->`)) pageProblems.push(`${file}: toolset "${key}" has no area on the page`);
   for (const [, name] of s.matchAll(/data-tool>([^<]+)</g)) if (!names.includes(name)) pageProblems.push(`${file}: "${name}" is not a tool`);
+  // The page's own stylesheet and scripts carry a fingerprint of their content, so a browser that still has
+  // last week's copy fetches the new one as soon as the page changes (GitHub Pages lets it keep files for
+  // ten minutes, and a page running new markup against an old script is the kind of bug nobody can reproduce).
+  s = s.replace(/((?:\.\.\/)?assets\/(site\.css|site\.js|mist\.js))(?:\?v=[0-9a-f]+)?(?=")/g, (m, path, name) => {
+    const hash = createHash("sha256").update(fs.readFileSync(new URL(`../docs/assets/${name}`, import.meta.url))).digest("hex").slice(0, 8);
+    return `${path}?v=${hash}`;
+  });
   // Noto Serif SC comes as a subset: exactly the CJK characters set in the display face (h1-h3 and .zs).
   return s.replace(/(family=Noto\+Serif\+SC:[^&"]*&amp;text=)[^&"]*/g, (m, open) => {
     const body = s.slice(s.indexOf("<body"));

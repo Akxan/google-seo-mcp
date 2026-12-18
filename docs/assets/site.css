@@ -32,7 +32,9 @@ body {
   overflow-x: hidden;
 }
 :lang(zh-Hans) body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; font-size: 1.02rem; line-height: 1.8; }
-#mist { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; display: block; }
+/* As tall as the largest viewport, so a phone's address bar sliding away does not resize the drawing. */
+#mist { position: fixed; inset: 0 0 auto 0; width: 100%; height: 100vh; height: 100lvh; z-index: -1; display: block; }
+a, button, summary { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 .defs { position: absolute; }
 ::selection { background: var(--ink); color: var(--paper); }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: .22em; }
@@ -45,6 +47,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 code { font-family: var(--mono); }
 p code, li code, span code { font-size: .84em; background: rgba(18, 24, 27, .075); padding: .14em .42em; }
 h1, h2, h3 { font-family: var(--display); }
+h2, h3 { text-wrap: balance; } /* no last line of one word, or one character in Chinese */
 
 /* Scroll progress and top bar */
 .progress { position: fixed; inset: 0 0 auto 0; height: 2px; background: var(--ink); transform-origin: 0 50%; transform: scaleX(0); z-index: 60; }
@@ -103,6 +106,7 @@ h1 .l2 em { font-style: italic; }
 .birds path:nth-child(2) { animation-delay: -.3s; }
 .birds path:nth-child(3) { animation-delay: -.55s; }
 @keyframes fly { from { transform: translate(-12vw, 46px); } to { transform: translate(108vw, -30px); } }
+@keyframes fly-low { from { transform: translate(-100px, 12px); } to { transform: translate(106vw, -6px); } }
 @keyframes flap { from { transform: scaleY(1); } to { transform: scaleY(.2); } }
 
 /* Client names crossing the page */
@@ -230,7 +234,7 @@ h2 em { font-style: italic; font-weight: 200; }
 .copy:hover { color: #fff; }
 :lang(zh-Hans) .term-tabs button, :lang(zh-Hans) .copy { letter-spacing: .12em; }
 .term :focus-visible { outline-color: #dbe3e5; }
-.term pre { margin: 0; padding: clamp(18px, 2.4vw, 32px) clamp(16px, 2vw, 26px); overflow-x: auto; font: 400 .85rem/1.9 var(--mono); min-height: 16.5rem; }
+.term pre { margin: 0; padding: clamp(18px, 2.4vw, 32px) clamp(16px, 2vw, 26px); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: rgba(219, 227, 229, .26) transparent; font: 400 .85rem/1.9 var(--mono); min-height: 16.5rem; }
 .term pre + pre { border-top: 1px solid rgba(219, 227, 229, .16); }
 .js .term pre:not(.is-on) { display: none; }
 .term pre code { font: inherit; }
@@ -350,10 +354,36 @@ body.is-leaving main, body.is-leaving .top { opacity: 0; filter: blur(10px); tra
   .top nav { gap: 4px 18px; }
   .top nav a.opt { display: none; }
   .cue { display: none; }
+  .birds { top: 84px; animation-name: fly-low; } /* a flatter path between the top bar and the title: sky, and no text to fly across */
+  .anim .loop { height: 340vh; } /* fewer swipes to get around the ring */
+  /* The terminal's tabs stay on one line and slide sideways under the thumb. */
+  .term-bar { flex-wrap: nowrap; }
+  .term-tabs { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 26px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 26px), transparent); }
+  .term-tabs::-webkit-scrollbar { display: none; }
+  .term-tabs button, .copy { flex: none; white-space: nowrap; }
+  .term-tabs button:last-child { margin-right: 22px; }
+}
+/* Fingers need more room than a pointer does. */
+@media (pointer: coarse) {
+  .top .wrap { padding-block: 12px; }
+  .top nav a, footer a { padding-block: 10px; }
+  footer nav { row-gap: 0; }
 }
 @media (max-width: 480px) {
   .pillars { grid-template-columns: minmax(0, 1fr); }
 }
+/* Phones and tablets. Blur is the one effect here that a phone's GPU pays for on every frame, so entrances
+   keep their rise and fade and lose the blur, the ring loses its rough edge (the filter would be worked out
+   again for every scrolled frame), and nothing blurs the moving canvas behind it. */
+@media (pointer: coarse), (max-width: 820px) {
+  .anim [data-split] .w > span, .anim [data-split] .ch > span, .anim [data-kinetic] .ch > span, .anim [data-reveal], .anim .loop-steps li { filter: none; }
+  .veil.is-gone, body.is-leaving main, body.is-leaving .top { filter: none; }
+  .anim .area[open] .tools li { animation-name: chip-plain; }
+  .loop-ring .strokes { filter: none; }
+  .demo-stage { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(247, 248, 247, .93); }
+  .top.is-solid { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(238, 241, 241, .94); }
+}
+@keyframes chip-plain { from { opacity: 0; transform: translateY(10px); } }
 @media (prefers-reduced-motion: reduce) {
   .birds, .birds path, .cue i::after { animation: none; }
 }

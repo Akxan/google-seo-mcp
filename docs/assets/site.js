@@ -99,6 +99,46 @@
   window.addEventListener("scroll", onScroll, { passive: true });
   onScroll();
 
+  /* ---------- Wheel scrolling that glides ---------- */
+  // A mouse wheel moves a page in steps, and everything here that follows the scroll (the ring, the ridges)
+  // would step with it. So with a mouse or trackpad the page is eased toward where the wheel has asked it
+  // to go. Touch screens keep their own momentum, which nothing written here would improve; the keyboard,
+  // the scrollbar and links to a section stay native too, and the glide picks up from wherever they leave
+  // the page. First in the frame list on purpose: what follows reads the position this sets.
+  if (anim && fine) {
+    let target = window.scrollY, pos = target, gliding = false, prev = 0;
+    const scrollsInside = (node, dy) => {
+      for (let el = node; el && el.nodeType === 1 && el !== document.body && el !== root; el = el.parentElement) {
+        if (el.scrollHeight <= el.clientHeight + 1) continue;
+        const flow = getComputedStyle(el).overflowY;
+        if ((flow === "auto" || flow === "scroll") && (dy < 0 ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight - 1)) return true;
+      }
+      return false;
+    };
+    window.addEventListener("wheel", (e) => {
+      // Pinch-zoom and sideways swipes are not ours; neither is a box that still has room to scroll.
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const dy = e.deltaY * (e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? window.innerHeight : 1);
+      if (!dy || scrollsInside(e.target, dy)) return;
+      e.preventDefault();
+      if (!gliding) { pos = target = window.scrollY; prev = 0; }
+      target = clamp(target + dy, 0, Math.max(0, root.scrollHeight - window.innerHeight));
+      gliding = true;
+    }, { passive: false });
+    const letGo = () => { gliding = false; };
+    window.addEventListener("keydown", letGo, { passive: true });
+    window.addEventListener("pointerdown", letGo, { passive: true });
+    window.addEventListener("scroll", () => { if (gliding && Math.abs(window.scrollY - pos) > 3) gliding = false; }, { passive: true });
+    frames.push((now) => {
+      if (!gliding) return;
+      const dt = prev ? Math.min(64, now - prev) : 16.7;
+      prev = now;
+      pos += (target - pos) * (1 - Math.exp(-dt / 100)); // the same glide at 60 or 120 frames a second
+      if (Math.abs(target - pos) < 0.4) { pos = target; gliding = false; }
+      window.scrollTo({ top: pos, behavior: "instant" });
+    });
+  }
+
   /* ---------- Pointer: a ring that trails behind and names what it is over ---------- */
   let px = window.innerWidth / 2, py = window.innerHeight / 2, moved = false;
   window.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") { px = e.clientX; py = e.clientY; moved = true; } }, { passive: true });
@@ -143,7 +183,13 @@
       for (const entry of entries) { const set = sets.find((s) => s.el === entry.target); if (set) set.on = entry.isIntersecting; }
     });
     for (const set of sets) watch.observe(set.el);
+    // A letter that changes weight makes the browser lay its line out again. Without a mouse there is only
+    // the slow breathing to show, so a phone gets it every third frame, and not at all while a finger is
+    // moving the page.
+    let scrolledAt = 0, beat = 0;
+    if (!fine) window.addEventListener("scroll", () => { scrolledAt = performance.now(); }, { passive: true });
     frames.push((now) => {
+      if (!fine && (now - scrolledAt < 180 || ++beat % 3)) return;
       for (const set of sets) {
         if (!set.on || !set.el.classList.contains("in")) continue;
         const reach = Math.max(220, window.innerWidth * 0.2);
@@ -154,7 +200,7 @@
           const near = Math.exp(-Math.pow(d / reach, 2));
           const breath = 0.5 + 0.5 * Math.sin(now / 1500 - i * 0.6);
           const want = set.base + (set.peak - set.base) * near + (set.peak - set.base) * 0.09 * breath;
-          c.w = lerp(c.w, want, 0.12);
+          c.w = lerp(c.w, want, fine ? 0.12 : 0.3);
           const w = Math.round(c.w);
           if (w !== c.shown) { c.shown = w; c.node.style.fontWeight = w; }
         });
@@ -187,7 +233,7 @@
   /* ---------- The loop: one brushed ring, drawn as the page scrolls ---------- */
   const loop = $(".loop");
   if (loop && anim) {
-    const ring = $(".loop-ring", loop), svg = $("svg", ring), strokes = $(".strokes", svg);
+    const ring = $(".loop-ring", loop), svg = $("svg", ring), strokes = $(".strokes", svg), stage = $(".loop-stage", loop);
     const steps = $$(".loop-steps li", loop), dots = $$(".dot", svg), names = $$("text", svg), numeral = $(".loop-now b", loop);
     const NS = "http://www.w3.org/2000/svg", N = 150, C = 300, R = 210, sweep = Math.PI * 2 * 1.012, from = -Math.PI / 2;
     const rnd = (n) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
@@ -220,7 +266,8 @@
     frames.push(() => {
       const box = loop.getBoundingClientRect();
       if (box.bottom < -200 || box.top > window.innerHeight + 200) return;
-      const p = clamp(-box.top / Math.max(1, box.height - window.innerHeight));
+      // Measured against the pinned stage, whose height does not change when a phone hides its address bar.
+      const p = clamp(-box.top / Math.max(1, box.height - (stage ? stage.offsetHeight : window.innerHeight)));
       const drawn = Math.round((0.025 + 0.975 * p) * 1000) / 1000;
       if (drawn !== shown) { shown = drawn; svg.style.setProperty("--p", drawn); }
       const k = Math.min(steps.length - 1, Math.floor(p * steps.length));
@@ -266,8 +313,13 @@
       list.forEach((tab, j) => document.getElementById(tab.getAttribute("aria-controls")).classList.toggle("is-on", j === k));
       onPick(k, byUser);
     };
+    const strip = list[0] && list[0].parentElement;
     list.forEach((tab, k) => {
-      tab.addEventListener("click", () => pick(k, true));
+      tab.addEventListener("click", () => {
+        pick(k, true);
+        // On a phone the tabs are one strip that slides sideways: bring the chosen one fully into it.
+        if (strip && strip.scrollWidth > strip.clientWidth + 1) strip.scrollTo({ left: strip.scrollLeft + tab.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth - tab.offsetWidth) / 2, behavior: anim ? "smooth" : "auto" });
+      });
       tab.addEventListener("keydown", (e) => {
         const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
         if (!step) return;

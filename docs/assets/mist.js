@@ -31,6 +31,12 @@ float fbm(vec2 p){
   for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.03 + vec2(17.3, 9.1); a *= 0.5; }
   return v;
 }
+// Three octaves are enough for the two fields that only bend the mist; scaled to match fbm's range.
+float fbm3(vec2 p){
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 3; i++) { v += a * noise(p); p = p * 2.03 + vec2(17.3, 9.1); a *= 0.5; }
+  return v * 1.107;
+}
 // A mountain profile: ridged noise, so crests come to a point and valleys stay round.
 float ridge(float x, float seed){
   float h = 0.0, a = 0.5, f = 1.0;
@@ -70,11 +76,16 @@ void main(){
   for (int i = 0; i < 4; i++) {
     float fi = float(i);
     float depth = fi / 3.0;
-    float x = uv.x * mix(1.5, 3.4, depth) * max(asp, 0.9) * 0.62 + fi * 13.7 + par.x * (0.015 + 0.05 * depth) + t * 0.0035 * (0.3 + depth);
     float amp = mix(0.15, 0.24, depth);
     float base = mix(0.30, 0.035, depth) - sink * mix(0.58, 0.96, depth) + par.y * 0.018 * depth;
+    // This ridge can never stand taller than this (ridge() tops out near 0.91), so a pixel above that line
+    // is sky: skip the ridge's noise. That is most of the first screen, and the whole middle of the page
+    // once the land has sunk out of view, which is what lets every scrolled frame be drawn.
+    if (uv.y > base + amp * 0.93 + 0.004) continue;
+    float x = uv.x * mix(1.5, 3.4, depth) * max(asp, 0.9) * 0.62 + fi * 13.7 + par.x * (0.015 + 0.05 * depth) + t * 0.0035 * (0.3 + depth);
     float h = base + amp * ridge(x, 3.1 + fi * 7.3);
     float under = smoothstep(h + 0.0035, h - 0.0035, uv.y);
+    if (under <= 0.0) continue;
     vec3 ink = mix(vec3(0.770, 0.812, 0.826), vec3(0.420, 0.490, 0.520), depth * depth * 0.85 + depth * 0.15);
     ink = mix(ink, ink * vec3(0.90, 0.88, 0.94) + vec3(0.030, 0.008, 0.0) * (1.0 - depth), dusk);
     float fogN = fbm(vec2(p.x * 1.3 + t * 0.018 * (1.0 + fi), uv.y * 3.2 + fi * 4.0 - t * 0.008));
@@ -84,7 +95,7 @@ void main(){
   }
 
   // Mist drifting across everything, thinner around the pointer.
-  vec2 q = vec2(fbm(p * 1.1 + vec2(t * 0.030, -t * 0.012)), fbm(p * 1.1 + vec2(4.7 - t * 0.020, 1.9 + t * 0.016)));
+  vec2 q = vec2(fbm3(p * 1.1 + vec2(t * 0.030, -t * 0.012)), fbm3(p * 1.1 + vec2(4.7 - t * 0.020, 1.9 + t * 0.016)));
   float f = fbm(p * 1.55 + 1.9 * q + vec2(t * 0.024, uScroll * 0.35));
   float mist = smoothstep(0.30, 0.84, f);
   float clear = exp(-pow(length(p - vec2(uMouse.x * asp, uMouse.y)) / 0.24, 2.0)) * uHover;
@@ -124,13 +135,25 @@ void main(){
   const uRes = uniform("uRes"), uTime = uniform("uTime"), uMouse = uniform("uMouse"), uHover = uniform("uHover"), uScroll = uniform("uScroll"), uEnd = uniform("uEnd"), uDay = uniform("uDay"), uSun = uniform("uSun");
 
   const still = matchMedia("(prefers-reduced-motion: reduce)");
+  // Phones and tablets get fewer pixels. The picture is mist, so it survives being stretched.
+  const small = matchMedia("(pointer: coarse), (max-width: 820px)");
   const start = performance.now();
   let width = 0, height = 0, frame = 0, last = 0;
   let mx = 0.5, my = 0.5, tx = 0.5, ty = 0.5, hover = 0, wantHover = 0;
+  let vh = 1, span = 0, stale = true, quality = 1, slow = 0, drawnY = -1, wasMoving = false, tick = 0, pace = 16.7;
+  const gaps = [];
 
+  // The canvas is as tall as the largest viewport (100lvh in the stylesheet), not the visible one, and every
+  // length below is measured from it. So when a phone's address bar slides away the drawing is neither
+  // resized nor rescaled, and the ridges do not jump.
   function resize() {
-    const scale = Math.min(window.devicePixelRatio || 1, 1.5) * 0.75;
-    const w = Math.max(1, Math.round(window.innerWidth * scale)), h = Math.max(1, Math.round(window.innerHeight * scale));
+    stale = false;
+    const vw = canvas.clientWidth || window.innerWidth;
+    vh = canvas.clientHeight || window.innerHeight || 1;
+    span = document.documentElement.scrollHeight - vh;
+    const dpr = window.devicePixelRatio || 1;
+    const scale = (small.matches ? Math.min(dpr, 2) * 0.5 : Math.min(dpr, 1.5) * 0.75) * quality;
+    const w = Math.max(1, Math.round(vw * scale)), h = Math.max(1, Math.round(vh * scale));
     if (w === width && h === height) return;
     width = canvas.width = w;
     height = canvas.height = h;
@@ -138,26 +161,44 @@ void main(){
   }
 
   function draw(now) {
-    resize();
+    if (stale) resize();
     mx += (tx - mx) * 0.045; my += (ty - my) * 0.045; hover += (wantHover - hover) * 0.04;
-    const vh = window.innerHeight || 1;
-    const span = document.documentElement.scrollHeight - vh;
-    const rest = span - window.scrollY;
+    const y = drawnY = window.scrollY;
+    const rest = span - y;
     gl.uniform2f(uRes, width, height);
     gl.uniform1f(uTime, still.matches ? 40 : 40 + (now - start) / 1000);
     gl.uniform2f(uMouse, mx, my);
     gl.uniform1f(uHover, hover);
-    gl.uniform1f(uScroll, window.scrollY / vh);
+    gl.uniform1f(uScroll, y / vh);
     gl.uniform1f(uEnd, 1 - Math.min(1, Math.max(0, rest / (vh * 0.9))));
-    gl.uniform1f(uDay, span > 0 ? Math.min(1, Math.max(0, window.scrollY / span)) : 0);
-    gl.uniform1f(uSun, 0.405 + 0.8 * Math.min(1, Math.max(0, Math.min(window.scrollY / (vh * 0.9), rest / vh))));
+    gl.uniform1f(uDay, span > 0 ? Math.min(1, Math.max(0, y / span)) : 0);
+    gl.uniform1f(uSun, 0.405 + 0.8 * Math.min(1, Math.max(0, Math.min(y / (vh * 0.9), rest / vh))));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  // About 30 frames a second is plenty for mist, and it halves the work.
+  // Drifting mist needs no more than 30 frames a second. But near both ends of the page the ridges and the
+  // sun travel with the scroll, almost as fast as the text, and at 30 frames they would stutter against
+  // text moving at 60 or 120. So while the page is moving there, every frame is drawn.
   function loop(now) {
     frame = requestAnimationFrame(loop);
-    if (now - last < 30) return;
+    const gap = now - tick;
+    tick = now;
+    const y = window.scrollY;
+    const moving = y !== drawnY && (y < vh * 1.5 || span - y < vh * 1.2);
+    // The display's own beat, learned while the page is at rest: the quicker quarter of recent gaps between
+    // frames. (Not the shortest gap ever seen: a late frame is followed by a very short one.)
+    if (!moving && gap > 3 && gap < 120) {
+      gaps.push(gap);
+      if (gaps.length === 24) { pace = gaps.sort((a, b) => a - b)[6]; gaps.length = 0; }
+    }
+    if (!moving && now - last < 30) return;
+    // If this machine cannot keep up with its display while doing that, give it fewer pixels instead of
+    // dropped frames. Mist forgives being stretched; a stuttering scroll is noticed at once.
+    if (moving && wasMoving && gap < 120) {
+      slow = gap > pace * 1.6 ? slow + 1 : Math.max(0, slow - 0.5);
+      if (slow > 12 && quality > 0.6) { quality = Math.max(0.6, quality * 0.82); slow = 0; stale = true; }
+    }
+    wasMoving = moving;
     last = now;
     draw(now);
   }
@@ -175,7 +216,10 @@ void main(){
     wantHover = 1;
   }, { passive: true });
   document.documentElement.addEventListener("pointerleave", () => { wantHover = 0; });
-  window.addEventListener("resize", () => { if (still.matches) draw(performance.now()); });
+  window.addEventListener("resize", () => { stale = true; if (still.matches) draw(performance.now()); });
+  // The page grows and shrinks (fonts arriving, a panel opening), which moves where its end is.
+  if (window.ResizeObserver) new ResizeObserver(() => { stale = true; }).observe(document.body);
+  small.addEventListener("change", () => { stale = true; });
   window.addEventListener("scroll", () => { if (still.matches) draw(performance.now()); }, { passive: true });
   document.addEventListener("visibilitychange", run);
   still.addEventListener("change", run);
