@@ -111,6 +111,7 @@ console.log(await c.callTool({ name: "gsc_list_sites", arguments: {} }));
 | 文档里写的 Node 最低版本和 TypeScript 主版本（README 的 Tech stack 的 Runtime 行、中文 README、`CONTRIBUTING.md`、`llms.txt`、两个落地页） | 同上，从 `package.json` 的 `engines.node` 和 `devDependencies.typescript` 读 | 同上；某处改了措辞、同步对不上时也会报错并点名文件 |
 | 工具数徽章、Node 徽章、TypeScript 徽章 | shields 动态徽章直读 `test/tools.snap.json` 和 `package.json` | 无需 |
 | 发行版徽章、部署徽章 | GitHub Releases / Actions | 无需 |
+| Glama 评分徽章 | Glama 自己给仓库打分后生成的图 | 无需。**别删**：`punkpeye/awesome-mcp-servers` 收录的条件就是 README 里有指向 Glama 条目的链接，合并前会查 |
 
 两个陷阱：
 
