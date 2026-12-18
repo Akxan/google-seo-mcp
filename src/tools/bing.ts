@@ -348,10 +348,36 @@ type KeywordWeek = { Date?: string; Impressions?: number; BroadImpressions?: num
 /** A week's searches scaled to an average month (52 weeks / 12 months). */
 const perMonth = (perWeek: number) => Math.round((perWeek * 52) / 12);
 
+/** Middle value of a list (mean of the two middle ones when the count is even), rounded. */
+const median = (ns: number[]) => {
+  const s = [...ns].sort((a, b) => a - b), m = s.length >> 1;
+  return s.length ? Math.round(s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0;
+};
+
+/**
+ * One week far above every other: at least 3× the second-highest week and 5× the median week, and
+ * big enough to matter. Seen on a place name that ran one week at 400× its usual level, which lifted
+ * its six-month average eighteenfold. A season is not a spike: its neighbouring weeks are high too.
+ * Reports the week, how many times the median it was, and the monthly average without it.
+ */
+export function volumeSpike(weeks: { week: string; exact: number }[]): { week: string; exact: number; timesMedian: number; exactPerMonthWithout: number } | null {
+  if (weeks.length < 6) return null;
+  const sorted = [...weeks].sort((a, b) => b.exact - a.exact);
+  const peak = sorted[0], second = sorted[1].exact, mid = Math.max(1, median(weeks.map((w) => w.exact)));
+  if (peak.exact < 50 || peak.exact < 3 * second || peak.exact < 5 * mid) return null;
+  const rest = weeks.reduce((n, w) => n + w.exact, 0) - peak.exact;
+  return { week: peak.week, exact: peak.exact, timesMedian: Math.round(peak.exact / mid), exactPerMonthWithout: perMonth(rest / (weeks.length - 1)) };
+}
+
+/** What a keyword is ranked by: its total searches, with a spike week counted as an ordinary one. */
+export const volumeRank = (k: { exact: number; medianExactPerWeek?: number; spike?: { exact: number } }) =>
+  k.exact - (k.spike ? k.spike.exact - (k.medianExactPerWeek ?? 0) : 0);
+
 /**
  * Bing's weekly search counts for one keyword (about six months of rows) → totals, per-week averages,
- * the peak week and a month-by-month series. Months are per-week averages rather than sums, since a
- * month holds four or five weekly rows and the first and last months are cut short.
+ * the median week, the peak week and a month-by-month series. Months are per-week averages rather
+ * than sums, since a month holds four or five weekly rows and the first and last months are cut
+ * short. The averages are plain means, so one runaway week inflates them: `spike` says when.
  */
 export function summarizeKeywordVolume(keyword: string, rows: KeywordWeek[]) {
   const weeks = rows
@@ -365,14 +391,17 @@ export function summarizeKeywordVolume(keyword: string, rows: KeywordWeek[]) {
   const byMonth = new Map<string, typeof weeks>();
   for (const w of weeks) { const m = w.week.slice(0, 7); byMonth.set(m, [...(byMonth.get(m) ?? []), w]); }
   const last = weeks.slice(-4);
+  const spike = volumeSpike(weeks);
   return {
     keyword,
     weeks: weeks.length, firstWeek: weeks[0].week, lastWeek: weeks.at(-1)!.week,
     exact, broad,
     exactPerWeek: Math.round(exact / weeks.length), broadPerWeek: Math.round(broad / weeks.length),
     exactPerMonth: perMonth(exact / weeks.length),
+    medianExactPerWeek: median(weeks.map((w) => w.exact)),
     last4WeeksExactPerWeek: Math.round(sum(last, "exact") / last.length),
     peakWeek: { week: peak.week, exact: peak.exact },
+    ...(spike ? { spike } : {}),
     months: [...byMonth].map(([month, ws]) => ({ month, weeks: ws.length, exactPerWeek: Math.round(sum(ws, "exact") / ws.length), broadPerWeek: Math.round(sum(ws, "broad") / ws.length) })),
   };
 }
@@ -479,7 +508,7 @@ export function registerBingTools(server: McpServer) {
     {
       title: "Bing keyword search volume",
       description:
-        "How often keywords are searched on Bing: about six months of weekly counts per keyword, as exact-match and broad (searches containing it), with per-week and per-month averages, the peak week and a month-by-month series for seasonality. Sizes the words keyword_suggest finds; needs no site. Bing searches only, a small share of Google's: compare keywords and seasons with each other, don't quote the numbers as total demand. related=true adds Bing's related searches with their volumes.",
+        "How often keywords are searched on Bing: about six months of weekly counts per keyword, as exact-match and broad (searches containing it), with per-week and per-month averages, the median week, the peak week and a month-by-month series for seasonality; one week far above the rest is flagged (spike), since it inflates the averages. Sizes the words keyword_suggest finds; needs no site. Bing searches only, a small share of Google's: compare keywords and seasons with each other, don't quote the numbers as total demand. related=true adds Bing's related searches with their volumes.",
       inputSchema: {
         keywords: z.array(z.string().trim().min(1).max(120)).min(1).max(20).describe("Keywords or phrases to size, as a searcher types them."),
         country: z.string().regex(/^[A-Za-z]{2}$/).optional().describe("Two-letter country, e.g. 'us', 'gb', 'es'. Omit for all countries."),
@@ -509,14 +538,18 @@ export function registerBingTools(server: McpServer) {
           throw bad ? new Error(`Bing does not accept this ${bad}. Use a two-letter country (us, gb, es, de, mx) and a language-market pair (en-US, en-GB, es-ES, de-DE), or omit both for worldwide numbers.`) : e;
         });
         const rest = await inBatches(keywords.slice(1), 4, (k) => fetchOne(k).catch((e: Error) => ({ keyword: k, weeks: 0, exact: 0, broad: 0, error: e.message })));
-        const rows = [first, ...rest].sort((x, y) => y.exact - x.exact || y.broad - x.broad);
-        const empty = rows.filter((r) => "noData" in r).length;
+        const rows = [first, ...rest].sort((x, y) => volumeRank(y) - volumeRank(x) || y.broad - x.broad);
+        const empty = rows.filter((r) => "noData" in r).length, spiked = rows.filter((r) => "spike" in r).length;
+        const notes = [
+          empty ? `${empty} of ${rows.length} keywords have no Bing data in this market: too few searches to report, not necessarily zero. Try a shorter phrase, another market, or omit country and language.` : "",
+          spiked ? `${spiked} of ${rows.length} keywords had one week far above every other (see spike): their averages overstate a normal week, so quote medianExactPerWeek or spike.exactPerMonthWithout for them.` : "",
+        ].filter(Boolean);
         return {
           market: { country: market.country ?? "all", language: market.language ?? "all" },
           source: "Bing searches only",
           ...(a.related ? { relatedPeriod: { ...relatedPeriod, counts: "totals for the period, not per week" } } : {}),
           keywords: rows,
-          ...(empty ? { note: `${empty} of ${rows.length} keywords have no Bing data in this market: too few searches to report, not necessarily zero. Try a shorter phrase, another market, or omit country and language.` } : {}),
+          ...(notes.length ? { note: notes.join(" ") } : {}),
         };
       } finally { stop(); }
     }),

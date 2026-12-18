@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { aggregateBingStats, bingDate, bingErrorMessage, bingMarket, bingMs, bingTime, bingUrlState, crawlSignals, decodeIssues, matchBingSite, relatedKeywordRows, stopNote, summarizeCrawl, summarizeKeywordVolume, summarizeUrlScan, throttleWake } from "../../dist/tools/bing.js";
+import { aggregateBingStats, bingDate, bingErrorMessage, bingMarket, bingMs, bingTime, bingUrlState, crawlSignals, decodeIssues, matchBingSite, relatedKeywordRows, stopNote, summarizeCrawl, summarizeKeywordVolume, summarizeUrlScan, throttleWake, volumeRank, volumeSpike } from "../../dist/tools/bing.js";
 import { toolsetOf, TOOLSETS } from "../../dist/server.js";
 
 const d = (iso) => `/Date(${Date.parse(iso)})/`;
@@ -180,6 +180,8 @@ test("keyword volume: totals, per-week and per-month averages, peak week, months
   assert.equal(v.broadPerWeek, 3000);
   assert.equal(v.exactPerMonth, 1300, "300 a week over 52 weeks, spread over 12 months");
   assert.equal(v.last4WeeksExactPerWeek, 300);
+  assert.equal(v.medianExactPerWeek, 250, "even count: mean of the two middle weeks");
+  assert.ok(!("spike" in v), "four weeks are too few to call one of them a spike");
   assert.deepEqual(v.peakWeek, { week: "2026-08-01", exact: 600 });
   assert.deepEqual(v.months, [
     { month: "2026-06", weeks: 1, exactPerWeek: 100, broadPerWeek: 1000 },
@@ -238,4 +240,46 @@ test("bing_keyword_volume is a read-only tool in the bing toolset", async () => 
   assert.equal(toolsetOf("bing_keyword_volume"), "bing");
   assert.equal(isWriteTool("bing_keyword_volume"), false);
   assert.equal(isWriteTool("bing_submit_sitemap"), true);
+});
+
+const weekly = (values, start = "2026-06-20") => values.map((n, i) => ({ Date: d(new Date(Date.parse(start) + i * 7 * 864e5).toISOString().slice(0, 10)), Impressions: n, BroadImpressions: n * 2 }));
+
+test("keyword volume: one runaway week is flagged, and the median and the average without it tell the normal level", () => {
+  // 24 ordinary weeks around 400 and one at 166,179: the plain average says 30,000 a month
+  const values = Array.from({ length: 25 }, (_, i) => 380 + (i % 5) * 10);
+  values[21] = 166179;
+  const v = summarizeKeywordVolume("place name", weekly(values));
+  assert.equal(v.medianExactPerWeek, 400);
+  assert.ok(v.exactPerMonth > 29000, "the mean is dragged up by the one week");
+  assert.equal(v.spike.week, v.peakWeek.week);
+  assert.equal(v.spike.exact, 166179);
+  assert.equal(v.spike.timesMedian, 415);
+  assert.ok(v.spike.exactPerMonthWithout > 1650 && v.spike.exactPerMonthWithout < 1800, "about 400 a week once the week is left out");
+});
+
+test("keyword volume: a season is not a spike, and small or short series are never flagged", () => {
+  // a holiday ramp: the weeks next to the peak are high too
+  const ramp = [300, 320, 400, 420, 500, 600, 700, 900, 1100, 1500, 2000, 3500, 6000, 9000, 17000, 21000, 19000];
+  assert.equal(volumeSpike(weekly(ramp).map((r, i) => ({ week: String(i).padStart(2, "0"), exact: r.Impressions }))), null);
+  assert.ok(!("spike" in summarizeKeywordVolume("holiday", weekly(ramp))));
+  const w = (values) => values.map((n, i) => ({ week: `w${String(i).padStart(2, "0")}`, exact: n }));
+  assert.equal(volumeSpike(w([2, 3, 1, 2, 20, 2, 3, 1])), null, "a peak of 20 searches is noise, not a spike");
+  assert.equal(volumeSpike(w([100, 100, 5000, 100, 100])), null, "fewer than six weeks");
+  assert.equal(volumeSpike(w([100, 110, 90, 100, 290, 100, 105])), null, "under three times the next week");
+  assert.equal(volumeSpike(w([100, 2000, 90, 100, 2100, 100, 105])), null, "two high weeks: neither stands alone");
+  assert.equal(volumeSpike(w([400, 420, 380, 400, 1600, 410, 390])), null, "four times the median is not enough");
+  assert.deepEqual(volumeSpike(w([0, 0, 0, 60, 0, 0, 0])), { week: "w03", exact: 60, timesMedian: 60, exactPerMonthWithout: 0 }, "a median of zero counts as one");
+  assert.deepEqual(volumeSpike(w([100, 110, 90, 100, 900, 100, 105])), { week: "w04", exact: 900, timesMedian: 9, exactPerMonthWithout: 437 });
+});
+
+test("keyword ranking counts a spike week as an ordinary one", () => {
+  const steady = summarizeKeywordVolume("steady", weekly(Array.from({ length: 25 }, () => 1000)));
+  const values = Array.from({ length: 25 }, () => 400); values[10] = 166179;
+  const spiky = summarizeKeywordVolume("spiky", weekly(values));
+  assert.ok(spiky.exact > steady.exact, "by raw total the spiky keyword looks seven times bigger");
+  assert.equal(volumeRank(spiky), 25 * 400);
+  assert.equal(volumeRank(steady), 25000);
+  assert.ok(volumeRank(steady) > volumeRank(spiky));
+  assert.equal(volumeRank({ keyword: "none", weeks: 0, exact: 0, broad: 0, noData: true }), 0);
+  assert.equal(volumeRank({ keyword: "failed", weeks: 0, exact: 0, broad: 0, error: "x" }), 0);
 });

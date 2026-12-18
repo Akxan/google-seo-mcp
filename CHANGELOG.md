@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-18
+
+### Fixed
+- `bing_keyword_volume` could present one runaway week as normal demand. Its per-week and per-month figures are plain averages, and on first real use a place name turned out to have one week at 420 times its usual level (cause unknown): the monthly average read 31,285 where a normal month is about 1,700, and the keyword sorted above every other. Each keyword now also reports `medianExactPerWeek`, and when one week stands at least three times above the next-highest week and five times above the median, a `spike` entry names the week, how many times the median it was, and the monthly average without it. Keywords are ranked with that week counted as an ordinary one, and the reply's note says which numbers to quote. A season is not flagged, because the weeks around its peak are high too.
+
 ## [0.20.0] - 2026-12-18
 
 ### Added
@@ -369,7 +374,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.1...HEAD
+[0.20.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.2...v0.20.0
 [0.19.2]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.0...v0.19.1
