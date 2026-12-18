@@ -106,6 +106,7 @@ console.log(await c.callTool({ name: "gsc_list_sites", arguments: {} }));
 | 内容 | 由什么生成 | 校验 |
 |---|---|---|
 | 两份 README、`package.json` 与落地页（`docs/index.html`、`docs/zh/index.html`）的工具总数，README 的分组计数 | `npm run docs:sync` | `npm test` 跑 `sync-readme.mjs --check` |
+| 落地页每个领域下的工具名单（`<!--tools:gsc-->` 这类标记之间）、各领域与总数的数字（`data-count`）、中文页衬线字体的字符子集（Google Fonts 链接里的 `text=`） | 同上（`syncPage()`） | 同上；页面上用 `data-tool` 标出的名字不在工具清单里，或者某个工具集在页面上没有对应的领域，也会报错并点名 |
 | 两份 README 正文里的 token 估算（`34k tokens`、`约 3.4 万 token`） | 同上，数据来自 `test/tools.size.json`（`test/smoke.mjs` 每次跑时写出，已 gitignore） | 同上 |
 | 文档里写的 Node 最低版本和 TypeScript 主版本（README 的 Tech stack 的 Runtime 行、中文 README、`CONTRIBUTING.md`、`llms.txt`、两个落地页） | 同上，从 `package.json` 的 `engines.node` 和 `devDependencies.typescript` 读 | 同上；某处改了措辞、同步对不上时也会报错并点名文件 |
 | 工具数徽章、Node 徽章、TypeScript 徽章 | shields 动态徽章直读 `test/tools.snap.json` 和 `package.json` | 无需 |
@@ -132,10 +133,12 @@ console.log(await c.callTool({ name: "gsc_list_sites", arguments: {} }));
 
 ### 落地页（GitHub Pages，2026-12-18 起）
 
-`docs/` 由 GitHub Pages 直接发布（main 分支的 `/docs`，`.nojekyll` 关掉 Jekyll），地址 `https://akxan.github.io/google-seo-mcp/`，仓库「About」栏的网址指向它。英文页 `docs/index.html`、中文页 `docs/zh/index.html`，共用 `docs/assets/site.css`，没有 JS、没有外部字体；`docs/sitemap.xml` 列这两页。每页带 canonical、hreflang、Open Graph 和 JSON-LD（英文页是 SoftwareApplication + SoftwareSourceCode + FAQPage）。JSON-LD 里故意不写版本号，免得每次发版都要改。
+`docs/` 由 GitHub Pages 直接发布（main 分支的 `/docs`，`.nojekyll` 关掉 Jekyll），地址 `https://akxan.github.io/google-seo-mcp/`，仓库「About」栏的网址指向它。英文页 `docs/index.html`、中文页 `docs/zh/index.html`，共用 `docs/assets/site.css`（样式）、`docs/assets/site.js`（动效）和 `docs/assets/mist.js`（背景：一个 WebGL 片元着色器画的远山、雾和太阳）；`docs/sitemap.xml` 列这两页。两页的 `<body>` 结构相同、只是文字不同，改结构要两页一起改。每页带 canonical、hreflang、Open Graph 和 JSON-LD（英文页是 SoftwareApplication + SoftwareSourceCode + FAQPage）。JSON-LD 里故意不写版本号，免得每次发版都要改。
 
 - 做它的原因：2026-12-18 用搜索引擎查项目名和「SEO MCP server …」这类词，结果里全是别人的 PyPI 页、目录站条目和测评文章，这个仓库一条都没出现；而访客里能看到来源的大头是 ChatGPT 推荐来的。落地页给搜索引擎和 AI 一个标题、描述、结构化数据都由我们控制的页面。
-- 页面上只写能在 README 里核实的事实，不写评分、用户数这类没有依据的东西。改了 README 的定位、FAQ、安装步骤或安全措施，对照改这两页。
+- 页面上只写能在 README 里核实的事实，不写评分、用户数这类没有依据的东西。改了 README 的定位、FAQ、安装步骤或安全措施，对照改这两页。安装区各客户端的代码照抄 README 的「Connect a client」。演示对话里的数字是编的，页面上写明了，站点只用 example.com；工具名一律写成 `<code data-tool>` 或 `<b data-tool>`，同步脚本据此校验它们真实存在。
+- 设计是第三版（前两版用户分别嫌「AI 味重」和「太素、没动画、字体千篇一律」）：意象取贾岛「只在此山中，云深不知处」，整页从清晨滚到黄昏，全页只有朱砂印一种彩色。字体三款，都从 Google Fonts 非阻塞加载：Fraunces（可变字体，大标题的字母在鼠标附近变粗）、Zhi Mang Xing（行书，诗句和印章）、Noto Serif SC（中文标题）；后两款用 `text=` 只取用到的字，改了中文标题跑一次 `npm run docs:sync` 子集就会重算。别换回系统默认字体或卡片式排版。
+- 动效全是增强，不能反过来挡内容：`<head>` 里一小段内联脚本给 `<html>` 加 `js`、`anim`、`intro` 三个类，`site.js` 四秒内没跑起来就自动撤掉，所以脚本加载失败时内容不会一直藏着；系统开了「减少动态效果」时只加 `js`（不钉住滚动、不播入场，墨圈直接画满）。改 `site.js` 之后正常、减少动态效果、禁用脚本三种情况都要看一眼：2026-12-18 就出过减少动态效果下启动函数同步执行、用到了后面才声明的变量，整段脚本中断的问题，所以启动那段故意放在文件最后。
 - 改动只涉及 `docs/` 时不会触发服务器部署（部署工作流把 `docs/` 当文档）；Pages 自己的构建在仓库 Actions 里叫「pages build and deployment」，推送后一两分钟生效。
 - 项目页用不了自己的 `robots.txt`（要放在 `akxan.github.io` 根上，那不归这个仓库管），所以没有放。
 

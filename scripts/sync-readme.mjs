@@ -65,9 +65,40 @@ sync("README.zh-CN.md", (s) => syncTokens(s.replace(/\d+ 个工具/g, `${total} 
   .replace(/需要 Node\.js [\d.]+ 或更高版本/, `需要 Node.js ${nodeMin} 或更高版本`));
 sync("CONTRIBUTING.md", (s) => s.replace(/Node\.js [\d.]+ or newer/, `Node.js ${nodeMin} or newer`));
 sync("llms.txt", (s) => s.replace(/Node\.js [\d.]+\+/, `Node.js ${nodeMin}+`));
-// The landing page (GitHub Pages, served from docs/) repeats the tool count and the minimum Node.js.
-sync("docs/index.html", (s) => s.replace(/\b\d+ tools\b/g, `${total} tools`).replace(/Node\.js [\d.]+ or newer/g, `Node.js ${nodeMin} or newer`));
-sync("docs/zh/index.html", (s) => s.replace(/\d+ 个工具/g, `${total} 个工具`).replace(/需要 Node\.js [\d.]+ 或更高版本/g, `需要 Node.js ${nodeMin} 或更高版本`));
+// The landing page (GitHub Pages, served from docs/) repeats the tool count and the minimum Node.js. It also
+// lists every tool under its area, shows a count per area and, on the Chinese page, fetches only the glyphs
+// its display type uses. All of that is generated here, so none of it can drift from the tool list.
+const byArea = {};
+for (const n of names) (byArea[toolsetOf(n)] ??= []).push(n);
+const pageProblems = [];
+function syncPage(file, s) {
+  s = s.replace(/(data-count="([a-z0-9]+)"[^>]*>)\d+(?=<)/g, (m, open, key) => {
+    const n = key === "total" ? total : byArea[key]?.length;
+    if (n === undefined) { pageProblems.push(`${file}: data-count="${key}" is not a toolset`); return m; }
+    return open + n;
+  });
+  s = s.replace(/(<!--tools:([a-z0-9]+)-->)[\s\S]*?(<!--\/tools-->)/g, (m, open, key, close) => {
+    if (!byArea[key]) { pageProblems.push(`${file}: <!--tools:${key}--> is not a toolset`); return m; }
+    return open + byArea[key].map((n) => `<li>${n}</li>`).join("") + close;
+  });
+  for (const key of Object.keys(byArea)) if (key !== "core" && !s.includes(`<!--tools:${key}-->`)) pageProblems.push(`${file}: toolset "${key}" has no area on the page`);
+  for (const [, name] of s.matchAll(/data-tool>([^<]+)</g)) if (!names.includes(name)) pageProblems.push(`${file}: "${name}" is not a tool`);
+  // Noto Serif SC comes as a subset: exactly the CJK characters set in the display face (h1-h3 and .zs).
+  return s.replace(/(family=Noto\+Serif\+SC:[^&"]*&amp;text=)[^&"]*/g, (m, open) => {
+    const body = s.slice(s.indexOf("<body"));
+    const glyphs = new Set();
+    const collect = (html) => { for (const ch of html.replace(/<[^>]*>/g, "")) if (ch.codePointAt(0) >= 0x2e80) glyphs.add(ch); };
+    for (const [, , inner] of body.matchAll(/<(h[1-3])\b[^>]*>([\s\S]*?)<\/\1>/g)) collect(inner);
+    for (const [, , inner] of body.matchAll(/<(\w+)\b[^>]*\bclass="[^"]*\bzs\b[^"]*"[^>]*>([\s\S]*?)<\/\1>/g)) collect(inner);
+    return open + encodeURIComponent([...glyphs].sort().join(""));
+  });
+}
+sync("docs/index.html", (s) => syncPage("docs/index.html", s.replace(/\b\d+ tools\b/g, `${total} tools`).replace(/Node\.js [\d.]+ or newer/g, `Node.js ${nodeMin} or newer`)));
+sync("docs/zh/index.html", (s) => syncPage("docs/zh/index.html", s.replace(/\d+ 个工具/g, `${total} 个工具`).replace(/需要 Node\.js [\d.]+ 或更高版本/g, `需要 Node.js ${nodeMin} 或更高版本`)));
+if (pageProblems.length) {
+  for (const problem of pageProblems) console.error(problem);
+  process.exit(1);
+}
 sync("package.json", (s) => s.replace(/\b\d+ tools\b/g, `${total} tools`));
 
 // Every tool must be mentioned by name in both READMEs (the count sync cannot catch a missing row).
