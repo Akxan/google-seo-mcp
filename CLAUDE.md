@@ -150,6 +150,7 @@ console.log(await c.callTool({ name: "gsc_list_sites", arguments: {} }));
   - 验证：帧率用 `requestAnimationFrame` 的间隔量（在一台 120Hz 的机器上，改完后滚动时中位 8.3 毫秒，背景每帧都画且没降分辨率）。没有真机时，把页面装进 390 宽的 `srcdoc` iframe，并在最前面注入一段改写 `matchMedia` 的脚本（让 `pointer: fine` 为假、`pointer: coarse` 为真），手机档的样式和脚本分支就都能跑到；英文、中文、减少动态效果三种都要看有没有报错和横向溢出。
 - 改动只涉及 `docs/` 时不会触发服务器部署（部署工作流把 `docs/` 当文档）；Pages 自己的构建在仓库 Actions 里叫「pages build and deployment」，推送后一两分钟生效。
 - 项目页用不了自己的 `robots.txt`（要放在 `akxan.github.io` 根上，那不归这个仓库管），所以没有放。
+- **Bing 靠 IndexNow 通知**（2026-12-18 起）：`docs/` 下那个 32 位十六进制名字的 `.txt` 是落地页自己的 IndexNow 密钥文件（随机生成，只给这个页面用，和任何账号无关，别删）。协议允许密钥文件放在子目录里，条件是只能推送该目录下的网址，所以调 `indexnow_submit` 时要同时传 `key`（文件名去掉 `.txt`）和 `keyLocation`（`https://akxan.github.io/google-seo-mcp/<key>.txt`）；主机根上的 `/<key>.txt` 不归这个仓库管，默认位置用不了。页面有实质改动后推一次两页的网址即可。
 
 ### 三、明确不做
 
