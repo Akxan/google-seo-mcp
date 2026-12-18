@@ -551,5 +551,3 @@ google-seo-mcp 是一个开源（MIT）的 [Model Context Protocol](https://mode
 ## 许可与社区
 
 [MIT](LICENSE) 协议。欢迎提交 Issue 和 Pull Request，开发环境和新增工具的流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。觉得有用的话，点个 ⭐ 能帮更多人找到它。
-
-本项目积极参与并认可 [linux.do 社区](https://linux.do/)。
