@@ -1,5 +1,6 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { envValue } from "./env.js";
+import { redactUrlSecrets } from "./net.js";
 
 /** Upper bound for a tool result; larger payloads are trimmed so one call cannot flood the model's context. */
 export const MAX_RESULT_CHARS = Number(envValue("SEO_MCP_MAX_RESULT_CHARS") ?? 120_000);
@@ -102,10 +103,11 @@ export function formatError(err: unknown): string {
     if (apiErr?.status) parts.push(apiErr.status);
     parts.push(apiErr?.message ?? e.message ?? String(err));
     if (e.errors?.length) parts.push(e.errors.map((x) => `${x.reason ?? ""}: ${x.message ?? ""}`).join("; "));
-    const text = parts.join(" | ");
+    // Last line of defence: whatever built the message, a key in a URL's query string does not leave the server.
+    const text = redactUrlSecrets(parts.join(" | "));
     return withHint(text);
   }
-  return String(err);
+  return redactUrlSecrets(String(err));
 }
 
 function withHint(text: string): string {

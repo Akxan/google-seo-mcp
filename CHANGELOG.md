@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.20.3] - 2026-12-18
+
+### Security
+- A Google API key could come back in a tool's error text. `pagespeed`, `crux_snapshot`, `crux_history` and `knowledge_graph_check` sent the operator's key as `?key=` in the request URL, and the fetch layer names the URL it was fetching when a request times out, is refused or fails to connect. A PageSpeed run that hit its 150-second limit therefore returned the key to whoever made the call; on an instance shared with other people, that is someone else. Found by running the tool against a slow page. The audit log was never affected: it already drops query strings.
+  - The four tools now send the key in the `X-Goog-Api-Key` header, so it is not in any URL. Checked against all three Google APIs: same results as before with the header, and a refusal without it. A unit test fails if a tool module builds a request URL with a key in it again.
+  - Every error from the fetch layer, and every error a tool returns, is passed through `redactUrlSecrets()`, which blanks the value of credential-like query parameters (`key`, `apikey`, `api_key`, `token`, `access_token`, `client_secret`, `secret`, `password`, `sig`, `signature`). This also covers services that only accept a key in the URL, as Bing's Webmaster API does.
+  - A redirect that leaves the origin now also drops `X-Goog-Api-Key`, `X-Api-Key` and `X-Subscription-Token`, next to `Authorization`, `Cookie` and `Proxy-Authorization`.
+  - If other people could call these tools on your instance before this release, consider replacing the keys in `PAGESPEED_API_KEY`, `CRUX_API_KEY` and `GOOGLE_API_KEY`. An instance only you use needs nothing.
+
+### Changed
+- Deploy workflow: the step that reaches the server over SSH retries seven times with growing pauses (about 12 minutes in all) instead of three times 20 seconds apart. On 2026-12-18 the connection from the runner timed out for minutes at a stretch, and two whole runs failed before a third went through.
+
 ## [0.20.2] - 2026-12-18
 
 ### Fixed
@@ -378,7 +390,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.2...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.3...HEAD
+[0.20.3]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.2...v0.20.3
 [0.20.2]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.1...v0.20.2
 [0.20.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.2...v0.20.0

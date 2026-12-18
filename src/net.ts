@@ -123,9 +123,31 @@ function privateRefusal(host: string, address: string): BlockedUrlError {
   return new BlockedUrlError(`Refused to fetch ${target}: loopback, private, link-local and reserved addresses are blocked on this server to prevent SSRF; ${how}.`);
 }
 
+/* ---------- keeping credentials out of error text ---------- */
+
+/** Query parameters whose value is a credential (Bing's API takes its key only this way). */
+const SECRET_PARAMS = /([?&](?:key|apikey|api[-_]key|access[-_]token|token|client[-_]secret|secret|password|sig|signature)=)[^&#\s"'<>]+/gi;
+
+/**
+ * Blank the value of credential-like query parameters wherever they appear in a text.
+ *
+ * Why: the errors below name the URL that failed, and a tool error goes back to the caller as it is. On a
+ * shared server that caller is not the operator whose key was in the URL: until 0.20.3 a PageSpeed timeout
+ * printed the request address with its `key=` parameter.
+ */
+export function redactUrlSecrets(text: string): string {
+  return text.replace(SECRET_PARAMS, "$1REDACTED");
+}
+
+/** A URL as error messages may show it. */
+const shown = (url: URL | string): string => redactUrlSecrets(typeof url === "string" ? url : url.href);
+
+/** Headers that authenticate the request; they never follow a redirect to another origin. */
+const CREDENTIAL_HEADERS = ["authorization", "cookie", "proxy-authorization", "x-goog-api-key", "x-api-key", "x-subscription-token"];
+
 /** Reject non-http(s) schemes and, when the policy blocks, literal private IP hosts (sockets skip the DNS lookup for those). */
 export function assertFetchableUrl(url: URL): void {
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new BlockedUrlError(`Refused to fetch ${url.href}: only http and https URLs can be fetched.`);
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new BlockedUrlError(`Refused to fetch ${shown(url)}: only http and https URLs can be fetched.`);
   const host = url.hostname.replace(/^\[|\]$/g, "");
   if (net.isIP(host) && privateAddressesBlocked() && isPrivateAddress(host)) throw privateRefusal(host, host);
 }
@@ -221,7 +243,7 @@ export async function safeFetch(input: string | URL, init: RequestInit = {}, opt
   let current = new URL(input);
   const start = current.href;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(new Error(`Timed out after ${Math.round(timeoutMs / 100) / 10} s fetching ${current.href}`)), timeoutMs);
+  const timer = setTimeout(() => ctrl.abort(new Error(`Timed out after ${Math.round(timeoutMs / 100) / 10} s fetching ${shown(current)}`)), timeoutMs);
   timer.unref?.();
   let settled = false;
   const finish = () => { if (!settled) { settled = true; clearTimeout(timer); } };
@@ -236,8 +258,8 @@ export async function safeFetch(input: string | URL, init: RequestInit = {}, opt
       const location = res.headers.get("location");
       if (mode !== "manual" && location && [301, 302, 303, 307, 308].includes(res.status)) {
         await res.body?.cancel().catch(() => {});
-        if (mode === "error") throw new Error(`${start} redirects (HTTP ${res.status}) and redirect: "error" was requested`);
-        if (hop >= MAX_REDIRECTS) throw new Error(`More than ${MAX_REDIRECTS} redirects starting at ${start}`);
+        if (mode === "error") throw new Error(`${shown(start)} redirects (HTTP ${res.status}) and redirect: "error" was requested`);
+        if (hop >= MAX_REDIRECTS) throw new Error(`More than ${MAX_REDIRECTS} redirects starting at ${shown(start)}`);
         const next = new URL(location, current);
         // Same method rewrites as fetch(): 303 -> GET, and 301/302 turn a POST into a GET.
         if (res.status === 303 ? method !== "GET" && method !== "HEAD" : (res.status === 301 || res.status === 302) && method === "POST") {
@@ -246,7 +268,7 @@ export async function safeFetch(input: string | URL, init: RequestInit = {}, opt
           headers.delete("content-type");
           headers.delete("content-length");
         }
-        if (next.origin !== current.origin) for (const h of ["authorization", "cookie", "proxy-authorization"]) headers.delete(h);
+        if (next.origin !== current.origin) for (const h of CREDENTIAL_HEADERS) headers.delete(h);
         current = next;
         continue;
       }
@@ -257,7 +279,7 @@ export async function safeFetch(input: string | URL, init: RequestInit = {}, opt
     if (ctrl.signal.aborted && ctrl.signal.reason instanceof Error) throw ctrl.signal.reason;
     const cause = (err as { cause?: unknown })?.cause;
     if (cause instanceof BlockedUrlError) throw cause;
-    if (err instanceof TypeError && err.message === "fetch failed" && cause instanceof Error) throw new Error(`fetch failed for ${current.href}: ${cause.message}`, { cause });
+    if (err instanceof TypeError && err.message === "fetch failed" && cause instanceof Error) throw new Error(`fetch failed for ${shown(current)}: ${redactUrlSecrets(cause.message)}`, { cause });
     throw err;
   }
 }
@@ -297,7 +319,7 @@ function limitBody(src: ReadableStream<Uint8Array>, ctx: { url: URL; maxBytes: n
           if (total > ctx.maxBytes) {
             ctx.finish();
             void reader.cancel().catch(() => {});
-            controller.error(new Error(`Response body of ${ctx.url.href} is larger than ${mb(ctx.maxBytes)}; stopped reading (size limit of this server).`));
+            controller.error(new Error(`Response body of ${shown(ctx.url)} is larger than ${mb(ctx.maxBytes)}; stopped reading (size limit of this server).`));
             return;
           }
           controller.enqueue(value);

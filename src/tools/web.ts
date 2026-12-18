@@ -733,11 +733,12 @@ export function registerWebTools(server: McpServer) {
         const params = new URLSearchParams({ url: a.url, strategy });
         for (const c of a.categories) params.append("category", c);
         if (a.locale) params.set("locale", a.locale);
+        // The key goes in a header, not the query string: the URL is what error messages and logs show.
         const psiKey = envValue("PAGESPEED_API_KEY");
-          if (psiKey) params.set("key", psiKey);
+        const psiHeaders: Record<string, string> = psiKey ? { "X-Goog-Api-Key": psiKey } : {};
         const fetchOnce = async () => {
           // Lighthouse JSON carries base64 screenshots: allow more than the 15 MB page default from this fixed Google host.
-          const res = await fetchWithTimeout(`https://www.googleapis.com/pagespeedonline/v5/runPagespeed?${params}`, {}, 150_000, { maxBytes: 50 * 1024 * 1024 });
+          const res = await fetchWithTimeout(`https://www.googleapis.com/pagespeedonline/v5/runPagespeed?${params}`, { headers: psiHeaders }, 150_000, { maxBytes: 50 * 1024 * 1024 });
           const data = (await res.json()) as PsiResponse;
           if (!res.ok || data.error) throw new Error(`PageSpeed API: ${data.error?.message ?? `HTTP ${res.status}`}`);
           return data;

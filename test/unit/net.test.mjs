@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { isPrivateAddress, privateAddressesBlocked, setNetworkTransport, assertFetchableUrl, guardedLookup, safeFetch, sniffCharset, decodeBody, BlockedUrlError } from "../../dist/net.js";
+import { readdirSync, readFileSync } from "node:fs";
+import { isPrivateAddress, privateAddressesBlocked, setNetworkTransport, assertFetchableUrl, guardedLookup, safeFetch, sniffCharset, decodeBody, BlockedUrlError, redactUrlSecrets } from "../../dist/net.js";
 import { fetchWithTimeout } from "../../dist/tools/web.js";
 import { collectBodyParts, decodeBodyPart } from "../../dist/gmail.js";
 
@@ -172,6 +173,71 @@ test("the timeout covers the body, the body is size-capped, and odd status codes
     assert.equal(empty.status, 204);
     assert.equal(await empty.text(), "");
   } finally { await srv.close(); }
+});
+
+test("redactUrlSecrets blanks credential-like query parameters and nothing else", () => {
+  assert.equal(redactUrlSecrets("https://api.example.com/run?url=https%3A%2F%2Fexample.com%2F&key=AIzaSECRET123&strategy=mobile"), "https://api.example.com/run?url=https%3A%2F%2Fexample.com%2F&key=REDACTED&strategy=mobile");
+  // A full stop right after the value is taken with it: better to lose the punctuation than to leak.
+  assert.equal(redactUrlSecrets("Timed out after 150 s fetching https://api.example.com/x?key=abc. Try again."), "Timed out after 150 s fetching https://api.example.com/x?key=REDACTED Try again.");
+  for (const name of "apikey api_key api-key access_token token client_secret secret password sig signature KEY ApiKey".split(" ")) {
+    assert.equal(redactUrlSecrets(`https://example.com/a?x=1&${name}=s3cr3t#top`), `https://example.com/a?x=1&${name}=REDACTED#top`, name);
+  }
+  // Ordinary parameters, and words that merely contain "key", stay readable.
+  const plain = "https://example.com/search?q=keyword+research&monkey=1&page=2&keyLocation=https://example.com/k.txt";
+  assert.equal(redactUrlSecrets(plain), plain);
+  assert.equal(redactUrlSecrets("no url here, key=value is not a query string"), "no url here, key=value is not a query string");
+});
+
+test("errors that name the failing URL never carry a key from its query string", async () => {
+  const srv = await serve((_req, res, u) => {
+    if (u.pathname === "/never") return; // no response at all
+    if (u.pathname === "/big") { res.writeHead(200); res.end(Buffer.alloc(2 * 1024 * 1024, 97)); return; }
+    if (u.pathname === "/loop") { res.writeHead(302, { Location: `/loop${u.search}` }); return res.end(); }
+    res.end("ok");
+  });
+  try {
+    const q = "?url=https%3A%2F%2Fexample.com%2F&key=AIzaSECRET123&strategy=mobile";
+    const clean = (e) => !e.message.includes("AIzaSECRET123") && e.message.includes("key=REDACTED") && e.message.includes("strategy=mobile");
+    await assert.rejects(fetchWithTimeout(`${srv.base}/never${q}`, {}, 200), (e) => /Timed out after 0\.2 s/.test(e.message) && clean(e));
+    const big = await fetchWithTimeout(`${srv.base}/big${q}`, {}, 10_000, { maxBytes: 1024 * 1024 });
+    await assert.rejects(big.arrayBuffer(), (e) => /larger than 1 MB/.test(e.message) && clean(e));
+    await assert.rejects(fetchWithTimeout(`${srv.base}/loop${q}`), (e) => /More than 10 redirects/.test(e.message) && clean(e));
+    await assert.rejects(fetchWithTimeout(`${srv.base}/loop${q}`, { redirect: "error" }), (e) => /redirects \(HTTP 302\)/.test(e.message) && clean(e));
+    await assert.rejects(fetchWithTimeout(`ftp://example.com/x${q}`), (e) => /only http and https/.test(e.message) && clean(e));
+  } finally { await srv.close(); }
+  // Nothing listens on the port any more: the connection error names the URL too.
+  await assert.rejects(fetchWithTimeout(`${srv.base}/gone?key=AIzaSECRET123`, {}, 2000), (e) => !e.message.includes("AIzaSECRET123"));
+});
+
+test("API key headers are dropped when a redirect leaves the origin, and kept within it", async () => {
+  const echo = (req, res) => res.end(JSON.stringify(req.headers));
+  const other = await serve(echo);
+  const srv = await serve((req, res, u) => {
+    if (u.pathname === "/away") { res.writeHead(302, { Location: `${other.base}/echo` }); return res.end(); }
+    if (u.pathname === "/stay") { res.writeHead(302, { Location: "/echo" }); return res.end(); }
+    echo(req, res);
+  });
+  try {
+    const headers = { "X-Goog-Api-Key": "AIzaSECRET123", "X-Api-Key": "k2", "X-Subscription-Token": "k3", Authorization: "Bearer t", "X-Other": "kept" };
+    const away = await (await fetchWithTimeout(`${srv.base}/away`, { headers })).json();
+    for (const h of ["x-goog-api-key", "x-api-key", "x-subscription-token", "authorization"]) assert.equal(away[h], undefined, h);
+    assert.equal(away["x-other"], "kept");
+    const stay = await (await fetchWithTimeout(`${srv.base}/stay`, { headers })).json();
+    assert.equal(stay["x-goog-api-key"], "AIzaSECRET123");
+    assert.equal(stay.authorization, "Bearer t");
+  } finally { await srv.close(); await other.close(); }
+});
+
+test("no tool puts a Google API key into a request URL", () => {
+  // PageSpeed, CrUX and Knowledge Graph take the key in the X-Goog-Api-Key header. Bing's API accepts it only
+  // as `apikey` in the query string, and bingCall strips it from every message itself.
+  const dir = new URL("../../dist/tools/", import.meta.url);
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".js"))) {
+    const src = readFileSync(new URL(file, dir), "utf8");
+    assert.doesNotMatch(src, /[?&]key=\$\{/, `${file}: key interpolated into a URL`);
+    assert.doesNotMatch(src, /\.set\("key"/, `${file}: key set as a query parameter`);
+    assert.doesNotMatch(src, /URLSearchParams\(\{\s*key\b/, `${file}: key passed to URLSearchParams`);
+  }
 });
 
 const latin1 = (s) => Uint8Array.from(Buffer.from(s, "latin1"));

@@ -21,6 +21,14 @@ test("round and toNumber", () => {
   assert.equal(toNumber(undefined), null);
 });
 
+test("formatError never lets a key in a URL's query string through", () => {
+  const text = formatError(new Error("request to https://www.googleapis.com/x/v5/run?url=https%3A%2F%2Fexample.com&key=AIzaSECRET123 failed"));
+  assert.ok(!text.includes("AIzaSECRET123"));
+  assert.match(text, /key=REDACTED/);
+  assert.ok(!formatError({ response: { status: 500, data: { error: { message: "upstream https://api.example.com/v1?apikey=topsecret&x=1 unavailable" } } } }).includes("topsecret"));
+  assert.ok(!formatError("plain string https://api.example.com/v1?token=topsecret").includes("topsecret"));
+});
+
 test("formatError adds hints for auth problems", () => {
   assert.match(formatError(new Error("Could not load the default credentials")), /npm run auth/);
   assert.match(formatError({ response: { status: 403, data: { error: { message: "x", status: "PERMISSION_DENIED" } } } }), /added as a user/);

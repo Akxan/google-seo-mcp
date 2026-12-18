@@ -347,14 +347,14 @@ export function registerAnalysisTools(server: McpServer) {
       const key = envValue("GOOGLE_API_KEY") ?? envValue("PAGESPEED_API_KEY");
       let kg: unknown = null;
       if (key) {
-        const params = new URLSearchParams({ key, limit: String(a.limit) });
+        const params = new URLSearchParams({ limit: String(a.limit) }); // the key travels in a header, never in the URL
         // ids and query are alternatives: with ids the API returns those entities directly, no name matching.
         // The API rejects the "kg:" prefix it prints in @id, so it is stripped here.
         if (a.ids?.length) for (const id of a.ids) params.append("ids", id.trim().replace(/^kg:/i, ""));
         else params.set("query", a.name);
         for (const l of a.languages) params.append("languages", l);
         for (const t of a.types ?? []) params.append("types", t);
-        const res = await fetchWithTimeout(`https://kgsearch.googleapis.com/v1/entities:search?${params}`, {}, 20_000);
+        const res = await fetchWithTimeout(`https://kgsearch.googleapis.com/v1/entities:search?${params}`, { headers: { "X-Goog-Api-Key": key } }, 20_000);
         const data = (await res.json()) as { error?: { message?: string }; itemListElement?: { result?: { "@id"?: string; name?: string; "@type"?: string[]; description?: string; detailedDescription?: { url?: string }; url?: string }; resultScore?: number }[] };
         const str = (v: unknown): string | undefined => (typeof v === "string" ? v : Array.isArray(v) ? str(v[0]) : v && typeof v === "object" && "@value" in (v as object) ? String((v as { "@value": unknown })["@value"]) : undefined);
         kg = data.error ? { error: data.error.message, hint: /not been used|disabled|API key/i.test(data.error.message ?? "") ? "Enable 'Knowledge Graph Search API' in the GCP project and allow it on the API key." : undefined } : (data.itemListElement ?? []).map((e) => ({ id: e.result?.["@id"], name: str(e.result?.name), types: e.result?.["@type"], description: str(e.result?.description), wikipedia: e.result?.detailedDescription?.url, url: e.result?.url, score: e.resultScore }));
@@ -448,7 +448,7 @@ export function registerAnalysisTools(server: McpServer) {
       if (a.formFactor !== "ALL") body.formFactor = a.formFactor;
       body.metrics = ["largest_contentful_paint", "interaction_to_next_paint", "cumulative_layout_shift", "first_contentful_paint", "experimental_time_to_first_byte"];
       body.collectionPeriodCount = a.weeks; // without this the API returns its default of 25, so weeks > 25 was silently capped
-      const res = await fetchWithTimeout(`https://chromeuxreport.googleapis.com/v1/records:queryHistoryRecord?key=${key}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, 30_000);
+      const res = await fetchWithTimeout("https://chromeuxreport.googleapis.com/v1/records:queryHistoryRecord", { method: "POST", headers: { "Content-Type": "application/json", "X-Goog-Api-Key": key }, body: JSON.stringify(body) }, 30_000);
       const data = (await res.json()) as { error?: { message?: string; status?: string }; record?: { collectionPeriods?: { lastDate: { year: number; month: number; day: number } }[]; metrics?: Record<string, { histogramTimeseries?: { start: number; end?: number; densities: (number | null)[] }[]; percentilesTimeseries?: { p75s: (number | null)[] } }> } };
       if (!res.ok || data.error) throw new Error(`CrUX API: ${data.error?.message ?? `HTTP ${res.status}`}${data.error?.status === "NOT_FOUND" ? " (not enough Chrome traffic for this target; try scope=origin)" : ""}${/not been used|disabled/i.test(data.error?.message ?? "") ? " Hint: enable 'Chrome UX Report API' in the GCP project and allow it on the API key." : ""}`);
       const periods = (data.record?.collectionPeriods ?? []).map((p) => `${p.lastDate.year}-${String(p.lastDate.month).padStart(2, "0")}-${String(p.lastDate.day).padStart(2, "0")}`);
@@ -487,7 +487,7 @@ export function registerAnalysisTools(server: McpServer) {
         "largest_contentful_paint_image_time_to_first_byte", "largest_contentful_paint_image_resource_load_delay", "largest_contentful_paint_image_resource_load_duration", "largest_contentful_paint_image_element_render_delay",
         "largest_contentful_paint_resource_type", "navigation_types",
       ];
-      const res = await fetchWithTimeout(`https://chromeuxreport.googleapis.com/v1/records:queryRecord?key=${key}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, 30_000);
+      const res = await fetchWithTimeout("https://chromeuxreport.googleapis.com/v1/records:queryRecord", { method: "POST", headers: { "Content-Type": "application/json", "X-Goog-Api-Key": key }, body: JSON.stringify(body) }, 30_000);
       const data = (await res.json()) as {
         error?: { message?: string; status?: string };
         urlNormalizationDetails?: { originalUrl?: string; normalizedUrl?: string };
