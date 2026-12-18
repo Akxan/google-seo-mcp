@@ -16,7 +16,7 @@
 
 Google Search Console · Google Analytics 4 · Bing Webmaster · PageSpeed & CrUX · on-page and GEO audits · WordPress over SSH · GitHub
 
-[Quick start](#quick-start) · [Tools](#what-it-can-do) · [Any agent](#works-with-any-agent) · [Architecture](#architecture) · [Configuration](#configuration) · [Deploy 24/7](#running-as-a-247-http-server) · [FAQ](#faq) · [中文文档](README.zh-CN.md)
+[Website](https://akxan.github.io/google-seo-mcp/) · [Quick start](#quick-start) · [Tools](#what-it-can-do) · [Any agent](#works-with-any-agent) · [Architecture](#architecture) · [Configuration](#configuration) · [Deploy 24/7](#running-as-a-247-http-server) · [FAQ](#faq) · [中文文档](README.zh-CN.md)
 
 </div>
 

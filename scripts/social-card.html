@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Share image for google-seo-mcp</title>
+<!--
+  The repository's share image, as a page. scripts/social-preview.mjs opens it in headless Chrome at
+  1280x640 and saves the screenshot to docs/assets/social-preview.png. It borrows the landing page's
+  backdrop (docs/assets/mist.js) and typefaces so the two look like one thing. Edit the text here when the
+  one-line positioning, the clients or the integrations change. No tool count on purpose: it would go
+  stale with every release.
+-->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,100..900,0..100,0..1;1,9..144,100..900,0..100,0..1&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zhi+Mang+Xing&text=%E4%B8%8D%E4%B8%AD%E4%BA%91%E5%8F%AA%E5%8F%AF%E5%9C%A8%E5%A4%84%E5%AF%BB%E5%B1%B1%E6%AD%A4%E6%B7%B1%E7%9F%A5&display=block">
+<style>
+  html, body { height: 100%; overflow: hidden; }
+  body { margin: 0; color: #12181b; font-family: "Fraunces", Georgia, serif; -webkit-font-smoothing: antialiased; }
+  ::-webkit-scrollbar { display: none; }
+  #mist { position: fixed; inset: 0; width: 100%; height: 100%; }
+  .card { position: fixed; inset: 0; overflow: hidden; }
+  .label { position: absolute; left: 64px; top: 58px; margin: 0; font: 500 15px/1 "Fraunces", serif; letter-spacing: .24em; text-transform: uppercase; color: rgba(18, 24, 27, .72); }
+  .label::before { content: ""; display: inline-block; width: 38px; height: 1px; margin-right: 16px; background: currentColor; vertical-align: middle; }
+  h1 { position: absolute; left: 56px; top: 82px; margin: 0; font-weight: 100; font-size: 176px; line-height: 1; letter-spacing: -.035em; white-space: nowrap; font-variation-settings: "SOFT" 100, "WONK" 1; -webkit-mask-image: linear-gradient(180deg, #000 58%, rgba(0, 0, 0, .56)); }
+  h1 i { font-style: italic; margin: 0 .05em 0 .01em; }
+  .sub { position: absolute; left: 150px; top: 262px; margin: 0; font-weight: 200; font-size: 58px; line-height: 1; letter-spacing: -.02em; font-variation-settings: "SOFT" 100, "WONK" 1; }
+  .clients { position: absolute; left: 64px; top: 354px; margin: 0; font: 500 13px/1 "Fraunces", serif; letter-spacing: .17em; text-transform: uppercase; color: rgba(18, 24, 27, .8); }
+  .poem { position: absolute; right: 64px; top: 54px; writing-mode: vertical-rl; margin: 0; font: 400 36px/1.5 "Zhi Mang Xing", "Kaiti SC", serif; letter-spacing: .14em; color: rgba(18, 24, 27, .88); }
+  .poem > span { display: block; }
+  .poem > span + span { margin-top: 1.7em; }
+  /* The seal closes the second line, where a painter would press it. */
+  .seal { display: inline-block; vertical-align: middle; margin-top: 20px; writing-mode: vertical-rl; padding: .28em .2em; background: #b3261e; color: #f7efe6; font: 400 21px/1.12 "Zhi Mang Xing", "Kaiti SC", serif; letter-spacing: 0; border-radius: 3px; filter: url(#rough); }
+  .seal span { display: block; }
+  .foot { position: absolute; inset: auto 0 0 0; height: 170px; background: linear-gradient(180deg, rgba(20, 29, 34, 0), rgba(20, 29, 34, .7)); color: #eef1f1; }
+  .brand { position: absolute; left: 64px; bottom: 64px; margin: 0; font: italic 400 34px/1 "Fraunces", serif; font-variation-settings: "SOFT" 100, "WONK" 1; }
+  .does { position: absolute; left: 64px; bottom: 34px; margin: 0; font: 500 13.500px/1 "Fraunces", serif; letter-spacing: .18em; text-transform: uppercase; color: rgba(238, 241, 241, .9); }
+  .repo { position: absolute; right: 64px; bottom: 70px; margin: 0; font: 400 15px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .04em; color: rgba(238, 241, 241, .92); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><filter id="rough" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency=".09" numOctaves="2" seed="3" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4"/></filter></svg>
+<canvas id="mist"></canvas>
+<div class="card">
+  <p class="label">Open-source MCP server</p>
+  <!-- The weights step up across the line the way the page's letters do under the pointer. -->
+  <h1><span style="font-weight:100">S</span><span style="font-weight:120">E</span><span style="font-weight:170">O</span> <i style="font-weight:300">&amp;</i> <span style="font-weight:480">G</span><span style="font-weight:350">E</span><span style="font-weight:220">O</span></h1>
+  <p class="sub">MCP server <i>for AI agents</i></p>
+  <p class="clients">Claude Code · ChatGPT · Cursor · Codex · Gemini CLI · any MCP client</p>
+  <p class="poem" lang="zh-Hans"><span>只在此山中</span><span>云深不知处<b class="seal"><span>云深</span><span>可寻</span></b></span></p>
+  <div class="foot">
+    <p class="brand">google-seo-mcp</p>
+    <p class="does">Search Console · GA4 · Bing Webmaster · PageSpeed · GEO audits · WordPress · GitHub</p>
+    <p class="repo">github.com/Akxan/google-seo-mcp · MIT</p>
+  </div>
+</div>
+<script>
+  // The backdrop picks its scene from how far the page is scrolled. Tell it "the very end" (dusk, ridges up,
+  // red sun) without scrolling anything: a headless screenshot starts at the top of the document, so a card
+  // that had really been scrolled would come out blank.
+  Object.defineProperty(window, "scrollY", { get: () => 2 * innerHeight, configurable: true });
+  Object.defineProperty(document.documentElement, "scrollHeight", { get: () => 3 * innerHeight, configurable: true });
+</script>
+<script src="../docs/assets/mist.js"></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Google SEO MCP：给 AI 助手用的 SEO 与 GEO MCP 服务
 
-[English](README.md) · 中文
+[English](README.md) · 中文 · [项目主页](https://akxan.github.io/google-seo-mcp/zh/)
 
 把 **Google Search Console**、**Google Analytics 4**、Bing 站长工具、PageSpeed 与 CrUX、网页与 GEO 审计（结构化数据、llms.txt、AI 爬虫）、
 可选的 WordPress（SSH + WP-CLI）和 GitHub 封装成一个 MCP 服务，让 Claude、ChatGPT、Codex、Cursor 等任何 MCP 客户端

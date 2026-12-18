@@ -5,7 +5,7 @@ type: software
 authors:
   - alias: Akxan
 repository-code: "https://github.com/Akxan/google-seo-mcp"
-url: "https://github.com/Akxan/google-seo-mcp#readme"
+url: "https://akxan.github.io/google-seo-mcp/"
 license: MIT
 version: 0.20.2
 date-released: 2026-12-18

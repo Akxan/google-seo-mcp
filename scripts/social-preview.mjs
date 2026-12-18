@@ -1,56 +1,58 @@
 /**
  * Render the repository's share image (1280x640) to docs/assets/social-preview.png.
  *   node scripts/social-preview.mjs
- * Edit the text below when the one-line positioning, the clients or the integrations change, run it,
- * then upload the PNG under Settings → General → Social preview: GitHub has no API for that step.
- * It carries no tool count on purpose, so it does not go stale with every release.
+ * The image is a page, scripts/social-card.html, drawn with the landing page's own backdrop and typefaces
+ * and photographed by headless Chrome (set CHROME_PATH if it is not in the usual place; the fonts come from
+ * Google Fonts, so it needs the network). Edit the text in that file, run this, then upload the PNG under
+ * Settings → General → Social preview: GitHub has no API for that step.
  */
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
-const TITLE = "google-seo-mcp";
-const SUBTITLE = "SEO & GEO MCP server for AI agents";
-const CLIENTS = "Claude Code · ChatGPT · Cursor · Codex · Gemini CLI · any MCP client";
-const TAGLINE = "Diagnose and fix technical SEO and AI-search visibility in one conversation.";
-const CHIPS = ["Search Console", "GA4", "Bing Webmaster", "PageSpeed · CrUX", "Schema.org", "llms.txt", "AI crawlers", "WordPress", "GitHub"];
-const FOOTER = "github.com/Akxan/google-seo-mcp · MIT";
-
-const W = 1280, H = 640, LEFT = 80, RIGHT = 1200;
-const FONT = "Helvetica, Arial, sans-serif";
-const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-const text = (s, x, y, size, fill, extra = "") => `<text x="${x}" y="${y}" font-family="${FONT}" font-size="${size}" fill="${fill}" ${extra}>${esc(s)}</text>`;
-
-/** SVG has no layout, so a chip's width comes from rendering its label alone and trimming the result. */
-async function textWidth(s, size) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="120"><rect width="1600" height="120" fill="#000"/>${text(s, 40, 80, size, "#fff")}</svg>`;
-  return (await sharp(Buffer.from(svg)).trim({ threshold: 40 }).toBuffer({ resolveWithObject: true })).info.width;
+const W = 1280, H = 640;
+const candidates = [
+  process.env.CHROME_PATH,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+  "/usr/bin/chromium-browser",
+].filter(Boolean);
+const chrome = candidates.find((p) => fs.existsSync(p));
+if (!chrome) {
+  console.error("No Chrome or Chromium found. Set CHROME_PATH to the browser's executable.");
+  process.exit(1);
 }
 
-const CHIP = { size: 22, pad: 27, height: 46, gap: 13, rowGap: 16, top: 469 };
-let x = LEFT, y = CHIP.top, chips = "";
-for (const label of CHIPS) {
-  const w = (await textWidth(label, CHIP.size)) + 2 * CHIP.pad;
-  if (x + w > RIGHT) { x = LEFT; y += CHIP.height + CHIP.rowGap; }
-  chips += `<rect x="${x}" y="${y}" width="${w}" height="${CHIP.height}" rx="${CHIP.height / 2}" fill="#1e293b" stroke="#334155"/>`
-    + text(label, x + w / 2, y + 30, CHIP.size, "#cbd5e1", 'text-anchor="middle"');
-  x += w + CHIP.gap;
-}
-
-const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">
-<defs>
-  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1220"/><stop offset="1" stop-color="#111c33"/></linearGradient>
-  <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#a78bfa"/></linearGradient>
-</defs>
-<rect width="${W}" height="${H}" fill="url(#bg)"/>
-<rect x="${LEFT}" y="96" width="120" height="8" rx="4" fill="url(#bar)"/>
-${text(TITLE, LEFT, 190, 78, "#f8fafc", 'font-weight="700"')}
-${text(SUBTITLE, LEFT, 262, 36, "#e2e8f0")}
-${text(CLIENTS, LEFT, 317, 28, "#94a3b8")}
-${text(TAGLINE, LEFT, 403, 25, "#94a3b8")}
-${chips}
-${text(FOOTER, RIGHT, 605, 22, "#64748b", 'text-anchor="end"')}
-</svg>`;
-
+const card = new URL("./social-card.html", import.meta.url);
 const out = fileURLToPath(new URL("../docs/assets/social-preview.png", import.meta.url));
-const info = await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toFile(out);
-console.log(`wrote docs/assets/social-preview.png (${info.width}x${info.height}, ${Math.round(info.size / 1024)} KB)`);
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "social-card-"));
+const shot = path.join(tmp, "shot.png");
+try {
+  // Its own throwaway profile, so it neither touches nor needs a browser that is already open. The
+  // virtual-time budget lets the fonts arrive and the backdrop's first frames draw before the shot. Taken
+  // at twice the size and scaled down, which gives cleaner letter edges than a 1x screenshot.
+  execFileSync(chrome, [
+    "--headless=new", `--user-data-dir=${path.join(tmp, "profile")}`, "--no-first-run", "--hide-scrollbars",
+    "--force-device-scale-factor=2", `--window-size=${W},${H}`, "--virtual-time-budget=8000",
+    "--allow-file-access-from-files", `--screenshot=${shot}`, card.href,
+  ], { stdio: ["ignore", "ignore", "pipe"], timeout: 90_000 });
+  const meta = await sharp(shot).metadata();
+  if (meta.width !== 2 * W || meta.height !== 2 * H) throw new Error(`screenshot is ${meta.width}x${meta.height}, expected ${2 * W}x${2 * H}`);
+  // A blank shot means the page never painted: refuse to save it over the good image.
+  const { channels } = await sharp(shot).stats();
+  if (channels.every((c) => c.max - c.min < 40)) throw new Error("the screenshot is blank; the card did not render");
+  // The backdrop's film grain barely compresses as truecolour; a 256-colour palette with dithering keeps
+  // the mist smooth at a fraction of the size. GitHub refuses share images over 1 MB, and some chat apps
+  // skip previews far smaller than that.
+  await sharp(shot).resize(W, H, { kernel: "lanczos3" }).png({ compressionLevel: 9, palette: true, quality: 95, dither: 1 }).toFile(out);
+  const bytes = fs.statSync(out).size;
+  if (bytes > 1_000_000) throw new Error(`${out} is ${bytes} bytes; GitHub's limit for a share image is 1 MB`);
+  console.log(`wrote ${out} (${W}x${H}, ${Math.round(bytes / 1024)} KB)`);
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
