@@ -125,6 +125,8 @@ sync("docs/assets/site.css", (s) => s.replace(/(fonts\/[\w-]+\.woff2)(?:\?v=[0-9
 }
 sync("docs/index.html", (s) => syncPage("docs/index.html", s.replace(/\b\d+ tools\b/g, `${total} tools`).replace(/Node\.js [\d.]+ or newer/g, `Node.js ${nodeMin} or newer`)));
 sync("docs/zh/index.html", (s) => syncPage("docs/zh/index.html", s.replace(/\d+ 个工具/g, `${total} 个工具`).replace(/需要 Node\.js [\d.]+ 或更高版本/g, `需要 Node.js ${nodeMin} 或更高版本`)));
+// The sitemap dates both pages with the same day they show.
+sync("docs/sitemap.xml", (s) => s.replace(/<lastmod>[^<]*<\/lastmod>/g, `<lastmod>${released}</lastmod>`));
 if (pageProblems.length) {
   for (const problem of pageProblems) console.error(problem);
   process.exit(1);

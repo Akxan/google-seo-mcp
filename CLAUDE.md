@@ -109,7 +109,7 @@ console.log(await c.callTool({ name: "gsc_list_sites", arguments: {} }));
 | 落地页每个领域下的工具名单（`<!--tools:gsc-->` 这类标记之间）、各领域与总数的数字（`data-count`）、页面引用 `site.css`、`site.js`、`mist.js` 和字体文件时带的内容指纹（`?v=…`，所以改了这些文件之后必须跑一次 `npm run docs:sync`，否则 `npm test` 不过；浏览器因此不会拿旧脚本配新页面） | 同上（`syncPage()`） | 同上；页面上用 `data-tool` 标出的名字不在工具清单里、某个工具集在页面上没有对应的领域、页面用到了字体子集里没有的汉字、或者页面又引用了 Google Fonts，也会报错并点名 |
 | 两份 README 正文里的 token 估算（`34k tokens`、`约 3.4 万 token`） | 同上，数据来自 `test/tools.size.json`（`test/smoke.mjs` 每次跑时写出，已 gitignore） | 同上 |
 | 文档里写的 Node 最低版本和 TypeScript 主版本（README 的 Tech stack 的 Runtime 行、中文 README、`CONTRIBUTING.md`、`llms.txt`、两个落地页） | 同上，从 `package.json` 的 `engines.node` 和 `devDependencies.typescript` 读 | 同上；某处改了措辞、同步对不上时也会报错并点名文件 |
-| 落地页写的版本号和更新日期：页脚那一行（`data-version`、`data-released`），JSON-LD 里的 `softwareVersion` 和 `dateModified` | 同上，版本号读 `package.json`，日期读 `CITATION.cff` 的 `date-released`（所以发版改完这两处要跑一次 `npm run docs:sync`） | 同上；另外 `CITATION.cff` 的 `version` 和 `package.json` 对不上就报错，页面上那一行被删掉也报错 |
+| 落地页写的版本号和更新日期：页脚那一行（`data-version`、`data-released`），JSON-LD 里的 `softwareVersion` 和 `dateModified`，`docs/sitemap.xml` 的 `lastmod` | 同上，版本号读 `package.json`，日期读 `CITATION.cff` 的 `date-released`（所以发版改完这两处要跑一次 `npm run docs:sync`） | 同上；另外 `CITATION.cff` 的 `version` 和 `package.json` 对不上就报错，页面上那一行被删掉也报错 |
 | 工具数徽章、Node 徽章、TypeScript 徽章 | shields 动态徽章直读 `test/tools.snap.json` 和 `package.json` | 无需 |
 | 发行版徽章、部署徽章 | GitHub Releases / Actions | 无需 |
 | Glama 评分徽章 | Glama 自己给仓库打分后生成的图 | 无需。**别删**：`punkpeye/awesome-mcp-servers` 收录的条件就是 README 里有指向 Glama 条目的链接，合并前会查 |
