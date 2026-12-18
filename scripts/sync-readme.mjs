@@ -25,6 +25,19 @@ for (const n of names) counts[toolsetOf(n)] = (counts[toolsetOf(n)] ?? 0) + 1;
 const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
 const nodeMin = pkg.engines.node.replace(/^[^\d]*/, "");
 const tsMajor = pkg.devDependencies.typescript.match(/\d+/)[0];
+// The release the landing page describes: the version from package.json and the day it came out from
+// CITATION.cff. The release steps change the two together, and nothing used to check the second one.
+const cff = fs.readFileSync("CITATION.cff", "utf8");
+const released = cff.match(/^date-released: (\d{4}-\d{2}-\d{2})$/m)?.[1];
+if (cff.match(/^version: (.+)$/m)?.[1].trim() !== pkg.version || !released) {
+  console.error(`CITATION.cff does not match package.json: set version to ${pkg.version} and date-released to the day of that release`);
+  process.exit(1);
+}
+const releasedOn = new Date(`${released}T00:00:00Z`);
+const releasedText = {
+  en: new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(releasedOn),
+  zh: `${releasedOn.getUTCFullYear()} 年 ${releasedOn.getUTCMonth() + 1} 月 ${releasedOn.getUTCDate()} 日`,
+};
 
 const groupLabels = {
   "**Search Console**": "gsc",
@@ -86,6 +99,11 @@ function syncPage(file, s) {
   });
   for (const key of Object.keys(byArea)) if (key !== "core" && !s.includes(`<!--tools:${key}-->`)) pageProblems.push(`${file}: toolset "${key}" has no area on the page`);
   for (const [, name] of s.matchAll(/data-tool>([^<]+)</g)) if (!names.includes(name)) pageProblems.push(`${file}: "${name}" is not a tool`);
+  // Which release the page describes, in its footer and in its JSON-LD (softwareVersion, dateModified).
+  s = s.replace(/("softwareVersion": ")[^"]*/g, `$1${pkg.version}`).replace(/("dateModified": ")[^"]*/g, `$1${released}`)
+    .replace(/(data-version>)[^<]*/g, `$1${pkg.version}`)
+    .replace(/<time datetime="[^"]*" data-released>[^<]*/g, `<time datetime="${released}" data-released>${releasedText[file.includes("/zh/") ? "zh" : "en"]}`);
+  if (!s.includes(`data-version>${pkg.version}<`) || !s.includes(`"dateModified": "${released}"`) || !s.includes(` data-released>`)) pageProblems.push(`${file}: the release line (data-version, data-released) or "dateModified" in the JSON-LD is gone, so the page no longer says which release it describes`);
   // No font host: the pages serve their own fonts (scripts/fetch-fonts.mjs), so nothing here may load one.
   if (/fonts\.(?:googleapis|gstatic)\.com/.test(s)) pageProblems.push(`${file}: loads a font from Google Fonts; the fonts are self-hosted in docs/assets/fonts/`);
   // The page's own stylesheet, scripts and fonts carry a fingerprint of their content, so a browser that

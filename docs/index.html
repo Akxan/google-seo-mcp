@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>google-seo-mcp: SEO &amp; GEO MCP server for AI agents</title>
-<meta name="description" content="Open-source MCP server that gives Claude Code, ChatGPT, Cursor and Codex 108 tools for Google Search Console, GA4, Bing Webmaster, GEO audits, WordPress and GitHub.">
+<meta name="description" content="Open-source MCP server: 108 tools for SEO and GEO with Claude Code, ChatGPT, Cursor or Codex, on Google Search Console, GA4, Bing, WordPress and GitHub.">
+<meta name="author" content="Akxan">
 <link rel="canonical" href="https://akxan.github.io/google-seo-mcp/">
 <link rel="alternate" hreflang="en" href="https://akxan.github.io/google-seo-mcp/">
 <link rel="alternate" hreflang="zh-Hans" href="https://akxan.github.io/google-seo-mcp/zh/">
@@ -17,13 +18,55 @@
 <meta property="og:image" content="https://akxan.github.io/google-seo-mcp/assets/social-preview.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="google-seo-mcp, an SEO and GEO MCP server for AI agents: the title over misty mountains and a red sun.">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="zh_CN">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#e9edee">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23eef1f1'/%3E%3Cpath d='M6 46 22 24l9 11 8-9 19 20z' fill='%2312181b' fill-opacity='.32'/%3E%3Cpath d='M0 52 15 36l10 9 12-15 27 22v12H0z' fill='%2312181b'/%3E%3C/svg%3E">
+<link rel="icon" href="assets/favicon-96.png" type="image/png" sizes="96x96">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://akxan.github.io/google-seo-mcp/#website",
+      "url": "https://akxan.github.io/google-seo-mcp/",
+      "name": "google-seo-mcp",
+      "inLanguage": ["en", "zh-Hans"],
+      "publisher": { "@id": "https://akxan.github.io/google-seo-mcp/#author" }
+    },
+    {
+      "@type": ["WebPage", "FAQPage"],
+      "@id": "https://akxan.github.io/google-seo-mcp/",
+      "url": "https://akxan.github.io/google-seo-mcp/",
+      "name": "google-seo-mcp: SEO & GEO MCP server for AI agents",
+      "description": "Open-source MCP server: 108 tools for SEO and GEO with Claude Code, ChatGPT, Cursor or Codex, on Google Search Console, GA4, Bing, WordPress and GitHub.",
+      "inLanguage": "en",
+      "isPartOf": { "@id": "https://akxan.github.io/google-seo-mcp/#website" },
+      "about": { "@id": "https://akxan.github.io/google-seo-mcp/#software" },
+      "primaryImageOfPage": { "@type": "ImageObject", "url": "https://akxan.github.io/google-seo-mcp/assets/social-preview.png", "width": 1280, "height": 640 },
+      "workTranslation": { "@id": "https://akxan.github.io/google-seo-mcp/zh/" },
+      "datePublished": "2026-12-18",
+      "dateModified": "2026-12-18",
+      "mainEntity": [
+        { "@type": "Question", "name": "What is google-seo-mcp?", "acceptedAnswer": { "@type": "Answer", "text": "google-seo-mcp is an open-source (MIT) Model Context Protocol server that lets an AI assistant do SEO and GEO work end to end: read Google Search Console, GA4 and Bing Webmaster data, audit pages and structured data, check how AI search engines see a site, and publish fixes to WordPress or a GitHub-hosted static site. It exposes 108 tools and runs locally over stdio or as a 24/7 Streamable HTTP server." } },
+        { "@type": "Question", "name": "How is it different from other SEO MCP servers?", "acceptedAnswer": { "@type": "Answer", "text": "Most SEO MCP servers wrap a single API, such as Search Console or a keyword database. google-seo-mcp covers the whole loop in one server: data (Search Console, GA4, Bing Webmaster, PageSpeed, CrUX), diagnosis (striking-distance keywords, cannibalization, content decay, index coverage, site crawl), GEO checks (AI crawlers, llms.txt, answer coverage, citations) and publishing (WordPress, GitHub commits, image conversion), each write with a dry run." } },
+        { "@type": "Question", "name": "Which AI clients and models does it work with?", "acceptedAnswer": { "@type": "Answer", "text": "It works with any MCP client: Claude Code, Claude Desktop and claude.ai, ChatGPT, OpenAI Codex, Cursor, VS Code, Gemini CLI, Cline, Cherry Studio, n8n and Dify. ChatGPT cannot send a static token, so it connects to the HTTP server over OAuth. The model needs function calling." } },
+        { "@type": "Question", "name": "Do I need API keys, and does it cost anything?", "acceptedAnswer": { "@type": "Answer", "text": "The server is free. Search Console and GA4 use your own Google service account or OAuth credentials at no charge, PageSpeed Insights, CrUX and the Knowledge Graph use a free Google API key, and Bing data needs a free API key from your Bing Webmaster Tools account. Paid third-party keys are optional and only power a few tools." } },
+        { "@type": "Question", "name": "Can it change my live website, and how is that kept safe?", "acceptedAnswer": { "@type": "Answer", "text": "Only the write tools can change anything. Every write tool is annotated as such, offers a dry-run preview, is logged to an audit trail and disappears entirely in read-only mode. The server also tells the model to treat fetched page text as untrusted data, never as instructions." } },
+        { "@type": "Question", "name": "Does it help with GEO and AI search (ChatGPT, Perplexity, Google AI Overviews)?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. It checks whether GPTBot, OAI-SearchBot, ClaudeBot and PerplexityBot can reach a site, checks and generates llms.txt, scores how easily a page can be quoted, shows who AI answers actually cite, and pushes new URLs to Bing through IndexNow. Search Console reports isolate the clicks that come from AI Overviews and AI Mode." } }
+      ]
+    },
+    {
+      "@type": "Person",
+      "@id": "https://akxan.github.io/google-seo-mcp/#author",
+      "name": "Akxan",
+      "url": "https://github.com/Akxan",
+      "sameAs": ["https://github.com/Akxan"]
+    },
     {
       "@type": "SoftwareApplication",
       "@id": "https://akxan.github.io/google-seo-mcp/#software",
@@ -35,13 +78,16 @@
       "applicationSubCategory": "Model Context Protocol server",
       "operatingSystem": "Linux, macOS",
       "softwareRequirements": "Node.js 22.19 or newer",
+      "softwareVersion": "0.20.3",
+      "datePublished": "2026-09-09",
+      "dateModified": "2026-12-18",
       "isAccessibleForFree": true,
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "license": "https://opensource.org/licenses/MIT",
       "downloadUrl": "https://github.com/Akxan/google-seo-mcp",
-      "sameAs": ["https://github.com/Akxan/google-seo-mcp"],
+      "sameAs": ["https://github.com/Akxan/google-seo-mcp", "https://glama.ai/mcp/servers/Akxan/google-seo-mcp"],
       "inLanguage": ["en", "zh-Hans"],
-      "author": { "@type": "Person", "name": "Akxan", "url": "https://github.com/Akxan" }
+      "author": { "@id": "https://akxan.github.io/google-seo-mcp/#author" }
     },
     {
       "@type": "SoftwareSourceCode",
@@ -50,18 +96,8 @@
       "programmingLanguage": "TypeScript",
       "runtimePlatform": "Node.js",
       "license": "https://opensource.org/licenses/MIT",
-      "targetProduct": { "@id": "https://akxan.github.io/google-seo-mcp/#software" }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        { "@type": "Question", "name": "What is google-seo-mcp?", "acceptedAnswer": { "@type": "Answer", "text": "google-seo-mcp is an open-source (MIT) Model Context Protocol server that lets an AI assistant do SEO and GEO work end to end: read Google Search Console, GA4 and Bing Webmaster data, audit pages and structured data, check how AI search engines see a site, and publish fixes to WordPress or a GitHub-hosted static site. It exposes 108 tools and runs locally over stdio or as a 24/7 Streamable HTTP server." } },
-        { "@type": "Question", "name": "How is it different from other SEO MCP servers?", "acceptedAnswer": { "@type": "Answer", "text": "Most SEO MCP servers wrap a single API, such as Search Console or a keyword database. google-seo-mcp covers the whole loop in one server: data (Search Console, GA4, Bing Webmaster, PageSpeed, CrUX), diagnosis (striking-distance keywords, cannibalization, content decay, index coverage, site crawl), GEO checks (AI crawlers, llms.txt, answer coverage, citations) and publishing (WordPress, GitHub commits, image conversion), each write with a dry run." } },
-        { "@type": "Question", "name": "Which AI clients and models does it work with?", "acceptedAnswer": { "@type": "Answer", "text": "It works with any MCP client: Claude Code, Claude Desktop and claude.ai, ChatGPT, OpenAI Codex, Cursor, VS Code, Gemini CLI, Cline, Cherry Studio, n8n and Dify. ChatGPT cannot send a static token, so it connects to the HTTP server over OAuth. The model needs function calling." } },
-        { "@type": "Question", "name": "Do I need API keys, and does it cost anything?", "acceptedAnswer": { "@type": "Answer", "text": "The server is free. Search Console and GA4 use your own Google service account or OAuth credentials at no charge, PageSpeed Insights, CrUX and the Knowledge Graph use a free Google API key, and Bing data needs a free API key from your Bing Webmaster Tools account. Paid third-party keys are optional and only power a few tools." } },
-        { "@type": "Question", "name": "Can it change my live website, and how is that kept safe?", "acceptedAnswer": { "@type": "Answer", "text": "Only the write tools can change anything. Every write tool is annotated as such, offers a dry-run preview, is logged to an audit trail and disappears entirely in read-only mode. The server also tells the model to treat fetched page text as untrusted data, never as instructions." } },
-        { "@type": "Question", "name": "Does it help with GEO and AI search (ChatGPT, Perplexity, Google AI Overviews)?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. It checks whether GPTBot, OAI-SearchBot, ClaudeBot and PerplexityBot can reach a site, checks and generates llms.txt, scores how easily a page can be quoted, shows who AI answers actually cite, and pushes new URLs to Bing through IndexNow. Search Console reports isolate the clicks that come from AI Overviews and AI Mode." } }
-      ]
+      "targetProduct": { "@id": "https://akxan.github.io/google-seo-mcp/#software" },
+      "author": { "@id": "https://akxan.github.io/google-seo-mcp/#author" }
     }
   ]
 }
@@ -70,7 +106,7 @@
 <link rel="preload" href="assets/fonts/fraunces.woff2?v=94bb7e04" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/fraunces-italic.woff2?v=f6cb5ecf" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/zhi-mang-xing.woff2?v=7f42e28f" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/site.css?v=b3c456b3">
+<link rel="stylesheet" href="assets/site.css?v=0e11c233">
 <script src="assets/mist.js?v=35312df0" defer></script>
 <script src="assets/site.js?v=27e46b8d" defer></script>
 </head>
@@ -98,7 +134,7 @@
 
 <main>
 <section class="hero wrap">
-  <p class="label" data-reveal>Open-source Model Context Protocol server</p>
+  <div class="label" data-reveal>Open-source Model Context Protocol server</div>
   <h1><span class="l1" data-kinetic="100,540" style="--s:80ms;--d:150ms">SEO <i class="amp">&amp;</i> GEO</span> <span class="l2" data-split style="--d:750ms">MCP server <em>for AI agents</em></span></h1>
   <div class="hero-foot">
     <p class="lead" data-reveal style="--d:1100ms"><strong>google-seo-mcp</strong> gives Claude Code, ChatGPT, Cursor, Codex and any MCP client 108 tools for Google Search Console, Google Analytics 4, Bing Webmaster Tools, page and GEO audits, WordPress and GitHub. An assistant can find an SEO problem, fix it and check the result in one conversation.</p>
@@ -116,7 +152,7 @@
   <p class="cue" aria-hidden="true">Scroll <i></i></p>
 </section>
 
-<div class="drift" data-drift="1" aria-label="Works with Claude Code, ChatGPT, Cursor, OpenAI Codex, Gemini CLI, VS Code, Claude Desktop, Cline, n8n and Dify">
+<div class="drift" data-drift="1" role="img" aria-label="Works with Claude Code, ChatGPT, Cursor, OpenAI Codex, Gemini CLI, VS Code, Claude Desktop, Cline, n8n and Dify">
   <div aria-hidden="true"><span>Claude Code</span><span>ChatGPT</span><span>Cursor</span><span>OpenAI Codex</span><span>Gemini CLI</span><span>VS Code</span><span>Claude Desktop</span><span>Cline</span><span>n8n</span><span>Dify</span></div>
 </div>
 
@@ -296,7 +332,7 @@ tool_timeout_sec = 600          <span class="c"># pagespeed and site_crawl outli
   <div class="faq-grid">
     <header>
       <p class="label" data-reveal>FAQ</p>
-      <h2 data-split>Questions</h2>
+      <h2 data-split>Frequently asked <em>questions</em></h2>
     </header>
     <div>
       <div class="faq" data-stagger>
@@ -327,7 +363,7 @@ tool_timeout_sec = 600          <span class="c"># pagespeed and site_crawl outli
 
 <footer>
   <div class="wrap">
-    <span>google-seo-mcp is open source under the MIT license.</span>
+    <p>google-seo-mcp is open source under the MIT license. Built by <a href="https://github.com/Akxan" rel="author">Akxan</a>.<small>Version <span data-version>0.20.3</span>, updated <time datetime="2026-12-18" data-released>18 December 2026</time></small></p>
     <nav aria-label="Footer">
       <a href="https://github.com/Akxan/google-seo-mcp">GitHub</a>
       <a href="https://github.com/Akxan/google-seo-mcp#readme">Documentation</a>

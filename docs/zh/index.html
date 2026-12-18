@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>google-seo-mcp：给 AI 助手用的 SEO 与 GEO MCP 服务</title>
-<meta name="description" content="开源 MCP 服务，把 Google Search Console、GA4、Bing 站长工具、网页与 GEO 审计、WordPress 和 GitHub 做成 108 个工具，Claude Code、ChatGPT、Cursor、Codex 都能用。">
+<meta name="description" content="开源 MCP 服务：把 Google Search Console、GA4、Bing 站长工具、GEO 审计、WordPress 和 GitHub 做成 108 个工具，Claude Code、ChatGPT、Cursor、Codex 都能用。">
+<meta name="author" content="Akxan">
 <link rel="canonical" href="https://akxan.github.io/google-seo-mcp/zh/">
 <link rel="alternate" hreflang="en" href="https://akxan.github.io/google-seo-mcp/">
 <link rel="alternate" hreflang="zh-Hans" href="https://akxan.github.io/google-seo-mcp/zh/">
@@ -18,24 +19,39 @@
 <meta property="og:image" content="https://akxan.github.io/google-seo-mcp/assets/social-preview.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="google-seo-mcp，给 AI 助手用的 SEO 与 GEO MCP 服务：标题下是雾中远山和一轮红日。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:locale:alternate" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#e9edee">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23eef1f1'/%3E%3Cpath d='M6 46 22 24l9 11 8-9 19 20z' fill='%2312181b' fill-opacity='.32'/%3E%3Cpath d='M0 52 15 36l10 9 12-15 27 22v12H0z' fill='%2312181b'/%3E%3C/svg%3E">
+<link rel="icon" href="../assets/favicon-96.png" type="image/png" sizes="96x96">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@graph": [
     {
-      "@type": "WebPage",
+      "@type": "WebSite",
+      "@id": "https://akxan.github.io/google-seo-mcp/#website",
+      "url": "https://akxan.github.io/google-seo-mcp/",
+      "name": "google-seo-mcp",
+      "inLanguage": ["en", "zh-Hans"],
+      "publisher": { "@id": "https://akxan.github.io/google-seo-mcp/#author" }
+    },
+    {
+      "@type": ["WebPage", "FAQPage"],
       "@id": "https://akxan.github.io/google-seo-mcp/zh/",
       "url": "https://akxan.github.io/google-seo-mcp/zh/",
       "name": "google-seo-mcp：给 AI 助手用的 SEO 与 GEO MCP 服务",
+      "description": "开源 MCP 服务：把 Google Search Console、GA4、Bing 站长工具、GEO 审计、WordPress 和 GitHub 做成 108 个工具，Claude Code、ChatGPT、Cursor、Codex 都能用。",
       "inLanguage": "zh-Hans",
-      "about": { "@id": "https://akxan.github.io/google-seo-mcp/#software" }
-    },
-    {
-      "@type": "FAQPage",
-      "inLanguage": "zh-Hans",
+      "isPartOf": { "@id": "https://akxan.github.io/google-seo-mcp/#website" },
+      "about": { "@id": "https://akxan.github.io/google-seo-mcp/#software" },
+      "primaryImageOfPage": { "@type": "ImageObject", "url": "https://akxan.github.io/google-seo-mcp/assets/social-preview.png", "width": 1280, "height": 640 },
+      "translationOfWork": { "@id": "https://akxan.github.io/google-seo-mcp/" },
+      "datePublished": "2026-12-18",
+      "dateModified": "2026-12-18",
       "mainEntity": [
         { "@type": "Question", "name": "google-seo-mcp 是什么？", "acceptedAnswer": { "@type": "Answer", "text": "google-seo-mcp 是一个开源（MIT）的 Model Context Protocol 服务，让 AI 助手从头到尾完成 SEO 和 GEO 工作：读取 Google Search Console、GA4 和 Bing 站长工具的数据，审计页面和结构化数据，检查 AI 搜索引擎怎么看你的网站，再把修改发布到 WordPress 或托管在 GitHub 上的静态站。共 108 个工具，可以在本机通过 stdio 运行，也可以作为 Streamable HTTP 服务 24 小时运行。" } },
         { "@type": "Question", "name": "和其他 SEO MCP 有什么不同？", "acceptedAnswer": { "@type": "Answer", "text": "大多数 SEO MCP 只封装一个 API，比如只接 Search Console 或某个关键词数据库。google-seo-mcp 把整个流程放进一个服务：数据（Search Console、GA4、Bing 站长工具、PageSpeed、CrUX）、诊断（排名 8–20 的机会词、关键词互抢、内容衰退、索引覆盖、全站爬取）、GEO 检查（AI 爬虫、llms.txt、问答覆盖、AI 引用），以及发布（WordPress、GitHub 提交、图片转换），每个写入操作都能先预览。" } },
@@ -44,6 +60,13 @@
         { "@type": "Question", "name": "会改动我的线上网站吗？安全吗？", "acceptedAnswer": { "@type": "Answer", "text": "只有写入类工具会改动网站。每个写入工具都带了标注，都能先预览，每次调用都记审计日志；开启只读模式后这些工具根本不会注册。服务还会告诉模型：抓取到的网页文字一律当作不可信数据，绝不当成指令执行。" } },
         { "@type": "Question", "name": "能帮网站提升在 AI 搜索里的可见度吗（ChatGPT、Perplexity、Google AI 概览）？", "acceptedAnswer": { "@type": "Answer", "text": "能。它检查 GPTBot、OAI-SearchBot、ClaudeBot、PerplexityBot 能否访问网站，检查和生成 llms.txt，评估页面是否容易被引用，查看 AI 回答实际引用了谁，并通过 IndexNow 把新网址推送给 Bing。Search Console 的报告还能单独看 AI 摘要和 AI 模式带来的点击。" } }
       ]
+    },
+    {
+      "@type": "Person",
+      "@id": "https://akxan.github.io/google-seo-mcp/#author",
+      "name": "Akxan",
+      "url": "https://github.com/Akxan",
+      "sameAs": ["https://github.com/Akxan"]
     }
   ]
 }
@@ -53,7 +76,7 @@
 <link rel="preload" href="../assets/fonts/fraunces-italic.woff2?v=f6cb5ecf" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../assets/fonts/noto-serif-sc.woff2?v=acd33ec3" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../assets/fonts/zhi-mang-xing.woff2?v=7f42e28f" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../assets/site.css?v=b3c456b3">
+<link rel="stylesheet" href="../assets/site.css?v=0e11c233">
 <script src="../assets/mist.js?v=35312df0" defer></script>
 <script src="../assets/site.js?v=27e46b8d" defer></script>
 </head>
@@ -81,7 +104,7 @@
 
 <main>
 <section class="hero wrap">
-  <p class="label" data-reveal>开源的 Model Context Protocol 服务</p>
+  <div class="label" data-reveal>开源的 Model Context Protocol 服务</div>
   <h1><span class="l0" data-split style="--d:100ms">给 AI 助手用的</span> <span class="l1" lang="en" data-kinetic="100,540" style="--s:80ms;--d:350ms">SEO <i class="amp">&amp;</i> GEO</span> <span class="l2" data-split style="--d:950ms">MCP <em>服务</em></span></h1>
   <div class="hero-foot">
     <p class="lead" data-reveal style="--d:1100ms"><strong>google-seo-mcp</strong> 把 Google Search Console、Google Analytics 4、Bing 站长工具、网页与 GEO 审计、WordPress 和 GitHub 做成 108 个工具，Claude Code、ChatGPT、Cursor、Codex 和任何 MCP 客户端都能用。助手可以在一次对话里找出 SEO 问题、动手修改、再核对结果。</p>
@@ -99,7 +122,7 @@
   <p class="cue" aria-hidden="true">向下 <i></i></p>
 </section>
 
-<div class="drift" data-drift="1" lang="en" aria-label="支持 Claude Code、ChatGPT、Cursor、OpenAI Codex、Gemini CLI、VS Code、Claude Desktop、Cline、n8n、Dify">
+<div class="drift" data-drift="1" lang="en" role="img" aria-label="支持 Claude Code、ChatGPT、Cursor、OpenAI Codex、Gemini CLI、VS Code、Claude Desktop、Cline、n8n、Dify">
   <div aria-hidden="true"><span>Claude Code</span><span>ChatGPT</span><span>Cursor</span><span>OpenAI Codex</span><span>Gemini CLI</span><span>VS Code</span><span>Claude Desktop</span><span>Cline</span><span>n8n</span><span>Dify</span></div>
 </div>
 
@@ -310,7 +333,7 @@ tool_timeout_sec = 600          <span class="c"># pagespeed、site_crawl 会超�
 
 <footer>
   <div class="wrap">
-    <span>google-seo-mcp 以 MIT 许可开源。</span>
+    <p>google-seo-mcp 以 MIT 许可开源，作者 <a href="https://github.com/Akxan" rel="author" lang="en">Akxan</a>。<small>版本 <span data-version>0.20.3</span>，更新于 <time datetime="2026-12-18" data-released>2026 年 12 月 18 日</time></small></p>
     <nav aria-label="页脚">
       <a href="https://github.com/Akxan/google-seo-mcp">GitHub</a>
       <a href="https://github.com/Akxan/google-seo-mcp/blob/main/README.zh-CN.md">中文文档</a>

@@ -286,6 +286,8 @@ h2 em { font-style: italic; font-weight: 200; }
 footer { background: var(--deep); color: rgba(238, 241, 241, .8); padding-block: 34px 40px; font-size: .92rem; }
 footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px 40px; }
 footer nav { display: flex; flex-wrap: wrap; gap: 8px 26px; }
+footer p { margin: 0; }
+footer small { display: block; margin-top: 6px; font-size: .86em; opacity: .78; font-variant-numeric: tabular-nums; }
 footer a { text-decoration: none; }
 footer a:hover { text-decoration: underline; color: #fff; }
 footer :focus-visible { outline-color: #eef1f1; }
