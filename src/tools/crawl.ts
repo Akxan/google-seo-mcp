@@ -321,7 +321,7 @@ export function registerCrawlTools(server: McpServer) {
     {
       title: "Keyword ideas from Google Autocomplete",
       description:
-        "Expand seed keywords using Google Autocomplete suggestions (free, no key): the seed itself, question prefixes (how/what/why/best/cómo/qué...), and optionally a-z suffix expansion. Set language (hl) and country (gl) to match the market, e.g. hl='es', gl='es' or hl='en', gl='gb'. Pass several related seeds at once in seeds (one call instead of one per keyword); the reply then lists suggestions per seed, plus the words that recur across seeds (sharedWords, seed words excluded) and any identical suggestions. Useful for long-tail and FAQ ideas.",
+        "Expand seed keywords using Google Autocomplete suggestions (free, no key): the seed itself, question prefixes (how/what/why/best/cómo/qué...), and optionally a-z suffix expansion. Set language (hl) and country (gl) to match the market, e.g. hl='es', gl='es' or hl='en', gl='gb'. Pass several related seeds at once in seeds (one call instead of one per keyword); the reply then lists suggestions per seed, plus the words that recur across seeds (sharedWords, seed words excluded) and any identical suggestions. Useful for long-tail and FAQ ideas. Suggestions carry no volumes: size them with bing_keyword_volume.",
       inputSchema: {
         seed: z.string().min(2).optional().describe("One keyword to expand."),
         seeds: z.array(z.string().min(2)).max(10).optional().describe("Several keywords to expand in one call (up to 10, together with seed). Keep alphabet off for more than a couple: each seed costs 13+ requests, 39 with alphabet."),

@@ -343,6 +343,65 @@ export function summarizeUrlScan(rows: UrlRow[]) {
   return { counts, problems };
 }
 
+type KeywordWeek = { Date?: string; Impressions?: number; BroadImpressions?: number };
+
+/** A week's searches scaled to an average month (52 weeks / 12 months). */
+const perMonth = (perWeek: number) => Math.round((perWeek * 52) / 12);
+
+/**
+ * Bing's weekly search counts for one keyword (about six months of rows) → totals, per-week averages,
+ * the peak week and a month-by-month series. Months are per-week averages rather than sums, since a
+ * month holds four or five weekly rows and the first and last months are cut short.
+ */
+export function summarizeKeywordVolume(keyword: string, rows: KeywordWeek[]) {
+  const weeks = rows
+    .map((r) => ({ week: bingDate(r.Date), exact: r.Impressions ?? 0, broad: r.BroadImpressions ?? 0 }))
+    .filter((w): w is { week: string; exact: number; broad: number } => Boolean(w.week))
+    .sort((a, b) => a.week.localeCompare(b.week));
+  if (!weeks.length) return { keyword, weeks: 0, exact: 0, broad: 0, noData: true as const };
+  const sum = (ws: typeof weeks, k: "exact" | "broad") => ws.reduce((n, w) => n + w[k], 0);
+  const exact = sum(weeks, "exact"), broad = sum(weeks, "broad");
+  const peak = weeks.reduce((best, w) => (w.exact > best.exact ? w : best), weeks[0]);
+  const byMonth = new Map<string, typeof weeks>();
+  for (const w of weeks) { const m = w.week.slice(0, 7); byMonth.set(m, [...(byMonth.get(m) ?? []), w]); }
+  const last = weeks.slice(-4);
+  return {
+    keyword,
+    weeks: weeks.length, firstWeek: weeks[0].week, lastWeek: weeks.at(-1)!.week,
+    exact, broad,
+    exactPerWeek: Math.round(exact / weeks.length), broadPerWeek: Math.round(broad / weeks.length),
+    exactPerMonth: perMonth(exact / weeks.length),
+    last4WeeksExactPerWeek: Math.round(sum(last, "exact") / last.length),
+    peakWeek: { week: peak.week, exact: peak.exact },
+    months: [...byMonth].map(([month, ws]) => ({ month, weeks: ws.length, exactPerWeek: Math.round(sum(ws, "exact") / ws.length), broadPerWeek: Math.round(sum(ws, "broad") / ws.length) })),
+  };
+}
+
+/** Bing's related searches for a keyword, largest first, without the keyword itself or repeats. */
+export function relatedKeywordRows(keyword: string, rows: { Query?: string; Impressions?: number; BroadImpressions?: number }[], limit: number) {
+  const self = keyword.trim().toLowerCase(), seen = new Set<string>();
+  return rows
+    .map((r) => ({ keyword: String(r.Query ?? "").trim(), exact: r.Impressions ?? 0, broad: r.BroadImpressions ?? 0 }))
+    .filter((r) => { const k = r.keyword.toLowerCase(); if (!k || k === self || seen.has(k)) return false; seen.add(k); return true; })
+    .sort((a, b) => b.exact - a.exact || b.broad - a.broad)
+    .slice(0, limit);
+}
+
+/** Bing wants the country as 'gb' and the language as 'en-GB'; anything else is ErrorCode 8. */
+export function bingMarket(country?: string, language?: string): { country?: string; language?: string } {
+  const out: { country?: string; language?: string } = {};
+  if (country?.trim()) out.country = country.trim().toLowerCase();
+  if (language?.trim()) { const [l, c] = language.trim().split(/[-_]/); out.language = `${l.toLowerCase()}-${(c ?? "").toUpperCase()}`; }
+  return out;
+}
+
+/** Run fn over items, a few at a time, keeping the order. */
+async function inBatches<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += size) out.push(...(await Promise.all(items.slice(i, i + size).map(fn))));
+  return out;
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const feedRow = (f: Record<string, unknown>) => ({ url: f.Url, type: f.Type, status: f.Status, urlCount: f.UrlCount, submitted: bingTime(f.Submitted), lastRead: bingTime(f.LastCrawled) });
 const sameUrl = (a: unknown, b: string) => { try { return new URL(String(a)).href === new URL(b).href; } catch { return false; } };
@@ -412,6 +471,54 @@ export function registerBingTools(server: McpServer) {
         ...(rows.length && !agg.rows.length ? { note: "Bing returned rows, but none fall in this date range; query and page data only go back about 3 months." } : {}),
         ...(!rows.length ? { note: params.page ? "Bing has no query rows for this exact URL; check it against dimension='page' first (trailing slash, language folder)." : "Bing has no query or page rows for this site yet (low traffic or a recently added site)." } : {}),
       };
+    }),
+  );
+
+  server.registerTool(
+    "bing_keyword_volume",
+    {
+      title: "Bing keyword search volume",
+      description:
+        "How often keywords are searched on Bing: about six months of weekly counts per keyword, as exact-match and broad (searches containing it), with per-week and per-month averages, the peak week and a month-by-month series for seasonality. Sizes the words keyword_suggest finds; needs no site. Bing searches only, a small share of Google's: compare keywords and seasons with each other, don't quote the numbers as total demand. related=true adds Bing's related searches with their volumes.",
+      inputSchema: {
+        keywords: z.array(z.string().trim().min(1).max(120)).min(1).max(20).describe("Keywords or phrases to size, as a searcher types them."),
+        country: z.string().regex(/^[A-Za-z]{2}$/).optional().describe("Two-letter country, e.g. 'us', 'gb', 'es'. Omit for all countries."),
+        language: z.string().regex(/^[A-Za-z]{2}[-_][A-Za-z]{2}$/).optional().describe("Language and market, e.g. 'en-US', 'en-GB', 'es-ES'. Omit for all languages."),
+        related: z.boolean().default(false).describe("Also list Bing's related searches for each keyword (last 90 days), largest first. Loosely related: expect brands and, without a country, other languages."),
+        relatedLimit: z.number().int().min(1).max(50).default(15).describe("Most related searches per keyword."),
+      },
+    },
+    tool(async (a, extra) => {
+      const market = bingMarket(a.country, a.language);
+      const seen = new Set<string>();
+      const keywords = a.keywords.filter((k) => !seen.has(k.toLowerCase()) && Boolean(seen.add(k.toLowerCase())));
+      const relatedPeriod = { startDate: resolveDate("90daysAgo"), endDate: resolveDate("today") };
+      const stop = heartbeat(extra, "Reading keyword volumes from Bing");
+      try {
+        const fetchOne = async (keyword: string) => {
+          const rows = (await bingCall<KeywordWeek[]>("GetKeywordStats", { q: keyword, ...market })) ?? [];
+          const summary = summarizeKeywordVolume(keyword, rows);
+          if (!a.related) return summary;
+          const rel = (await bingCall<{ Query?: string; Impressions?: number; BroadImpressions?: number }[]>("GetRelatedKeywords", { q: keyword, ...market, ...relatedPeriod })) ?? [];
+          return { ...summary, related: relatedKeywordRows(keyword, rel, a.relatedLimit) };
+        };
+        // The first keyword goes alone and its failure fails the call: a missing key or a market Bing
+        // does not know would fail every keyword the same way. After that, one bad keyword costs only itself.
+        const first = await fetchOne(keywords[0]).catch((e: Error) => {
+          const bad = /Parameter '(country|language)'/.exec(e.message)?.[1];
+          throw bad ? new Error(`Bing does not accept this ${bad}. Use a two-letter country (us, gb, es, de, mx) and a language-market pair (en-US, en-GB, es-ES, de-DE), or omit both for worldwide numbers.`) : e;
+        });
+        const rest = await inBatches(keywords.slice(1), 4, (k) => fetchOne(k).catch((e: Error) => ({ keyword: k, weeks: 0, exact: 0, broad: 0, error: e.message })));
+        const rows = [first, ...rest].sort((x, y) => y.exact - x.exact || y.broad - x.broad);
+        const empty = rows.filter((r) => "noData" in r).length;
+        return {
+          market: { country: market.country ?? "all", language: market.language ?? "all" },
+          source: "Bing searches only",
+          ...(a.related ? { relatedPeriod: { ...relatedPeriod, counts: "totals for the period, not per week" } } : {}),
+          keywords: rows,
+          ...(empty ? { note: `${empty} of ${rows.length} keywords have no Bing data in this market: too few searches to report, not necessarily zero. Try a shorter phrase, another market, or omit country and language.` } : {}),
+        };
+      } finally { stop(); }
     }),
   );
 

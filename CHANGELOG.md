@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-18
+
+### Added
+- `bing_keyword_volume`: how often keywords are searched on Bing. Up to 20 keywords per call, each with about six months of weekly counts as exact match and broad match (searches containing the phrase), per-week and per-month averages, the last four weeks, the peak week, and a month-by-month series for seasonality. `country` (`gb`) and `language` (`en-GB`) narrow the market; leave both out for worldwide numbers. `related` adds Bing's related searches with their volumes over the last 90 days. It needs no site, only the Bing key, and it gives `keyword_suggest`, which finds words without sizing them, the numbers it lacked. These are Bing searches, a small share of Google's, so they rank keywords and seasons against each other rather than measure total demand; a phrase Bing has too few searches for comes back marked `noData`, not as zero. Thirty calls in a row drew no throttling; a keyword that fails costs only itself.
+- `indexnow_submit` takes `dryRun`: the same host and key-file checks, then a report of what would be sent (host, number of URLs, which key applies, where its file is) without submitting. Every other write tool already had one.
+- `INDEXNOW_KEYS`: sites that publish an IndexNow key of their own can be listed by host (`{"example.com":"<key>"}`, or with a `keyLocation`). Until now one `INDEXNOW_KEY` was assumed for every site, and a site with its own key needed `key` passed by hand on every call. The key for a submission is the call's `key`, then the host's entry, then `INDEXNOW_KEY`; a `www.` prefix is ignored when matching.
+
+### Changed
+- `indexnow_submit` replies say which key was used (`keySource`). When the shared key's file is missing on a host, the error now says that the host may publish a different key and how to supply it; before, it only said to publish the file, as if the host had no key at all.
+- `INDEXNOW_KEY_LOCATION` now applies only to URLs on its own host. The protocol requires the key file to be on the host being submitted, so one fixed location could never vouch for a second site; other hosts fall back to `https://<host>/<key>.txt`.
+- The missing-key error from `indexnow_submit` is worded so the failure log files it under `not_configured`.
+
 ## [0.19.2] - 2026-12-16
 
 ### Fixed
@@ -357,7 +369,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.2...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.2...v0.20.0
 [0.19.2]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.18.0...v0.19.0

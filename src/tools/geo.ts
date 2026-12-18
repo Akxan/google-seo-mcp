@@ -486,6 +486,53 @@ export function bestBlockFor(question: string, blocks: AnswerBlock[], minScore =
 
 /* ---------- registration ---------- */
 
+type IndexNowEntry = { key: string; keyLocation?: string };
+
+/** Hosts compare without scheme, path, case or a leading www. */
+const bareHost = (h: string) => h.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, "");
+
+/**
+ * INDEXNOW_KEYS: a JSON object of host → key, or host → { key, keyLocation }, for sites that publish
+ * a key of their own instead of the shared INDEXNOW_KEY.
+ */
+export function parseIndexNowKeys(raw: string | undefined): Record<string, IndexNowEntry> {
+  if (!raw) return {};
+  const shape = 'Expected JSON like {"example.com":"<key>","shop.example.com":{"key":"<key>","keyLocation":"https://shop.example.com/<key>.txt"}}.';
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { throw new Error(`INDEXNOW_KEYS is not valid JSON. ${shape}`); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`INDEXNOW_KEYS must be a JSON object. ${shape}`);
+  const out: Record<string, IndexNowEntry> = {};
+  for (const [host, v] of Object.entries(parsed)) {
+    const entry = typeof v === "string" ? { key: v } : v && typeof v === "object" ? (v as Partial<IndexNowEntry>) : {};
+    if (typeof entry.key !== "string" || !entry.key.trim()) throw new Error(`INDEXNOW_KEYS has no key for one of its hosts. ${shape}`);
+    out[bareHost(host)] = { key: entry.key.trim(), ...(typeof entry.keyLocation === "string" && entry.keyLocation.trim() ? { keyLocation: entry.keyLocation.trim() } : {}) };
+  }
+  return out;
+}
+
+/**
+ * Which IndexNow key covers a host, and where its key file is. Key: the call's own key, then the
+ * host's entry in INDEXNOW_KEYS, then INDEXNOW_KEY. Location: the call's own, then the one configured
+ * with the key in use, then https://<host>/<key>.txt. INDEXNOW_KEY_LOCATION only applies to its own
+ * host: the protocol wants the key file on the host being submitted, so one fixed URL cannot serve two.
+ */
+export function resolveIndexNowKey(
+  host: string,
+  args: { key?: string; keyLocation?: string },
+  env: { keys?: string; key?: string; keyLocation?: string },
+): { key: string; keyLocation: string; source: "key argument" | "INDEXNOW_KEYS" | "INDEXNOW_KEY" } | null {
+  const entry = parseIndexNowKeys(env.keys)[bareHost(host)];
+  const source = args.key ? "key argument" : entry ? "INDEXNOW_KEYS" : env.key ? "INDEXNOW_KEY" : null;
+  if (!source) return null;
+  const key = args.key || entry?.key || env.key!;
+  const onHost = (u: string) => { try { return bareHost(new URL(u).host) === bareHost(host); } catch { return false; } };
+  const keyLocation = args.keyLocation
+    ?? (entry?.key === key ? entry.keyLocation : undefined)
+    ?? (env.key === key && env.keyLocation && onHost(env.keyLocation) ? env.keyLocation : undefined)
+    ?? `https://${host}/${key}.txt`;
+  return { key, keyLocation, source };
+}
+
 export function registerGeoTools(server: McpServer) {
   server.registerTool(
     "ai_crawler_access",
@@ -797,21 +844,31 @@ export function registerGeoTools(server: McpServer) {
     {
       title: "IndexNow: notify Bing/Yandex of changed URLs",
       description:
-        "Submit up to 10000 changed URLs to IndexNow in one call; one submission is shared by every participant (Bing, Yandex, Seznam, Naver, Yep, Internet Archive and Amazonbot). Bing's index feeds ChatGPT search and Copilot. Requires INDEXNOW_KEY and the key file published at https://<host>/<key>.txt (or set INDEXNOW_KEY_LOCATION). The tool verifies the key file before submitting. Google does not support IndexNow.",
-      inputSchema: { urls: z.array(z.string().url()).min(1).max(10000).describe("URLs on one single host, max 10000 per call (the protocol's limit)."), key: z.string().optional().describe("Overrides INDEXNOW_KEY."), keyLocation: z.string().url().optional().describe("Overrides INDEXNOW_KEY_LOCATION.") },
+        "Submit up to 10000 changed URLs to IndexNow in one call; one submission is shared by every participant (Bing, Yandex, Seznam, Naver, Yep, Internet Archive and Amazonbot). Bing's index feeds ChatGPT search and Copilot. The key comes from INDEXNOW_KEYS (per host) or INDEXNOW_KEY, and its file must be published at https://<host>/<key>.txt (or the configured keyLocation); the tool verifies that file before submitting. dryRun does the same checks without submitting. Google does not support IndexNow.",
+      inputSchema: {
+        urls: z.array(z.string().url()).min(1).max(10000).describe("URLs on one single host, max 10000 per call (the protocol's limit)."),
+        key: z.string().optional().describe("Overrides the configured key for this call."),
+        keyLocation: z.string().url().optional().describe("Where that key's file is published, when not at https://<host>/<key>.txt."),
+        dryRun: z.boolean().default(false).describe("Check the URLs and the key file and report what would be sent, without submitting."),
+      },
     },
     tool(async (a) => {
-      const key = a.key ?? envValue("INDEXNOW_KEY");
-      if (!key) throw new Error("No IndexNow key. Generate one (32 hex chars, e.g. `openssl rand -hex 16`), publish it as https://<host>/<key>.txt containing the key, and set INDEXNOW_KEY.");
       const host = new URL(a.urls[0]).host;
       if (a.urls.some((u) => new URL(u).host !== host)) throw new Error("All URLs must belong to the same host.");
-      const keyLocation = a.keyLocation ?? envValue("INDEXNOW_KEY_LOCATION") ?? `https://${host}/${key}.txt`;
+      const resolved = resolveIndexNowKey(host, a, { keys: envValue("INDEXNOW_KEYS"), key: envValue("INDEXNOW_KEY"), keyLocation: envValue("INDEXNOW_KEY_LOCATION") });
+      if (!resolved) throw new Error("IndexNow key is not configured. Generate one (32 hex chars, e.g. `openssl rand -hex 16`), publish it as https://<host>/<key>.txt containing the key, and set INDEXNOW_KEY (or add the host to INDEXNOW_KEYS).");
+      const { key, keyLocation, source } = resolved;
       const kf = await fetchWithTimeout(keyLocation, {}, 15_000);
       const kfText = kf.ok ? (await kf.text()).trim() : "";
-      if (!kf.ok || kfText !== key) throw new Error(`Key file check failed: ${keyLocation} returned HTTP ${kf.status}${kf.ok ? " with non-matching content" : ""}. Publish a text file containing exactly the key.`);
+      if (!kf.ok || kfText !== key) {
+        // The shared key failing on a host usually means that host publishes a key of its own.
+        const hint = source === "INDEXNOW_KEY" ? ` If ${host} publishes a different key, pass key (and keyLocation) or add the host to INDEXNOW_KEYS.` : "";
+        throw new Error(`Key file check failed: ${keyLocation} returned HTTP ${kf.status}${kf.ok ? " with non-matching content" : ""} (key from ${source}). Publish a text file containing exactly the key.${hint}`);
+      }
+      if (a.dryRun) return { dryRun: true, host, wouldSubmit: a.urls.length, keySource: source, keyLocation, keyFile: "published and matches", sample: a.urls.slice(0, 5) };
       const res = await fetchWithTimeout("https://api.indexnow.org/indexnow", { method: "POST", headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify({ host, key, keyLocation, urlList: a.urls }) }, 30_000);
       const meaning: Record<number, string> = { 200: "OK, URLs submitted", 202: "Accepted, key validation pending", 400: "Bad request", 403: "Forbidden: key not valid for this host", 422: "URLs do not belong to the host or key mismatch", 429: "Too many requests" };
-      return { host, submitted: a.urls.length, status: res.status, meaning: meaning[res.status] ?? "unexpected status", keyLocation };
+      return { host, submitted: a.urls.length, status: res.status, meaning: meaning[res.status] ?? "unexpected status", keySource: source, keyLocation };
     }),
   );
 

@@ -3,6 +3,7 @@
   "ai_crawler_access",
   "ai_search_sources",
   "bing_crawl_status",
+  "bing_keyword_volume",
   "bing_list_sites",
   "bing_search_performance",
   "bing_submit_sitemap",

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { aggregateBingStats, bingDate, bingErrorMessage, bingMs, bingTime, bingUrlState, crawlSignals, decodeIssues, matchBingSite, stopNote, summarizeCrawl, summarizeUrlScan, throttleWake } from "../../dist/tools/bing.js";
+import { aggregateBingStats, bingDate, bingErrorMessage, bingMarket, bingMs, bingTime, bingUrlState, crawlSignals, decodeIssues, matchBingSite, relatedKeywordRows, stopNote, summarizeCrawl, summarizeKeywordVolume, summarizeUrlScan, throttleWake } from "../../dist/tools/bing.js";
 import { toolsetOf, TOOLSETS } from "../../dist/server.js";
 
 const d = (iso) => `/Date(${Date.parse(iso)})/`;
@@ -159,4 +159,83 @@ test("stopNote says why a lookup stopped short and what to do next", () => {
   assert.match(stopNote(20, 91, false, "call again with offset=20"), /^91 URLs not checked yet\..*call again with offset=20 \(a larger maxSeconds/);
   assert.match(stopNote(27, 84, true, "call again with offset=27"), /^Bing stopped answering after 27 URLs\..*come back later.*then call again with offset=27\.$/);
   assert.match(stopNote(0, 172, true, "call again with offset=0"), /^Bing refused every lookup in this call\./, "an empty result is explained, not left looking like success");
+});
+
+test("keyword volume: totals, per-week and per-month averages, peak week, months as weekly averages", () => {
+  const rows = [
+    // out of order on purpose; June has one week, July two, August one
+    { Date: d("2026-07-11"), Impressions: 300, BroadImpressions: 3000 },
+    { Date: d("2026-06-27"), Impressions: 100, BroadImpressions: 1000 },
+    { Date: d("2026-07-04"), Impressions: 200, BroadImpressions: 2000 },
+    { Date: d("2026-08-01"), Impressions: 600, BroadImpressions: 6000 },
+  ];
+  const v = summarizeKeywordVolume("walking tour", rows);
+  assert.equal(v.keyword, "walking tour");
+  assert.equal(v.weeks, 4);
+  assert.equal(v.firstWeek, "2026-06-27");
+  assert.equal(v.lastWeek, "2026-08-01");
+  assert.equal(v.exact, 1200);
+  assert.equal(v.broad, 12000);
+  assert.equal(v.exactPerWeek, 300);
+  assert.equal(v.broadPerWeek, 3000);
+  assert.equal(v.exactPerMonth, 1300, "300 a week over 52 weeks, spread over 12 months");
+  assert.equal(v.last4WeeksExactPerWeek, 300);
+  assert.deepEqual(v.peakWeek, { week: "2026-08-01", exact: 600 });
+  assert.deepEqual(v.months, [
+    { month: "2026-06", weeks: 1, exactPerWeek: 100, broadPerWeek: 1000 },
+    { month: "2026-07", weeks: 2, exactPerWeek: 250, broadPerWeek: 2500 },
+    { month: "2026-08", weeks: 1, exactPerWeek: 600, broadPerWeek: 6000 },
+  ]);
+  assert.ok(!("noData" in v));
+});
+
+test("keyword volume: the recent figure covers only the last four weeks", () => {
+  const rows = [10, 10, 10, 10, 50, 50, 50, 50].map((n, i) => ({ Date: d(`2026-09-${String(1 + i * 3).padStart(2, "0")}`), Impressions: n, BroadImpressions: n }));
+  const v = summarizeKeywordVolume("k", rows);
+  assert.equal(v.exactPerWeek, 30);
+  assert.equal(v.last4WeeksExactPerWeek, 50);
+});
+
+test("keyword volume: no rows, or only undated rows, is 'no data' and sorts as zero", () => {
+  assert.deepEqual(summarizeKeywordVolume("rare phrase", []), { keyword: "rare phrase", weeks: 0, exact: 0, broad: 0, noData: true });
+  assert.equal(summarizeKeywordVolume("x", [{ Impressions: 5 }]).noData, true);
+  // a keyword Bing lists with zero exact searches still has data (broad matches)
+  const zero = summarizeKeywordVolume("z", [{ Date: d("2026-10-03"), Impressions: 0, BroadImpressions: 142 }]);
+  assert.equal(zero.exact, 0);
+  assert.equal(zero.broad, 142);
+  assert.ok(!("noData" in zero));
+});
+
+test("related keywords: largest first, without the keyword itself, repeats or blanks, capped", () => {
+  const rows = [
+    { Query: "seville weather", Impressions: 20, BroadImpressions: 30 },
+    { Query: "Seville", Impressions: 999, BroadImpressions: 999 },
+    { Query: "things to do in seville", Impressions: 80, BroadImpressions: 100 },
+    { Query: "Seville Weather", Impressions: 5, BroadImpressions: 5 },
+    { Query: " ", Impressions: 7 },
+    { Query: "seville map", Impressions: 20, BroadImpressions: 50 },
+    { Query: "seville oranges" },
+  ];
+  assert.deepEqual(relatedKeywordRows(" seville ", rows, 3), [
+    { keyword: "things to do in seville", exact: 80, broad: 100 },
+    { keyword: "seville map", exact: 20, broad: 50 },
+    { keyword: "seville weather", exact: 20, broad: 30 },
+  ]);
+  assert.equal(relatedKeywordRows("seville", rows, 50).length, 4);
+  assert.deepEqual(relatedKeywordRows("seville", rows, 50).at(-1), { keyword: "seville oranges", exact: 0, broad: 0 });
+});
+
+test("Bing market: country lower-case, language as ll-CC, blanks left out", () => {
+  assert.deepEqual(bingMarket("GB", "en-gb"), { country: "gb", language: "en-GB" });
+  assert.deepEqual(bingMarket(" es ", "ES_es"), { country: "es", language: "es-ES" });
+  assert.deepEqual(bingMarket(), {});
+  assert.deepEqual(bingMarket("", "  "), {});
+  assert.deepEqual(bingMarket("us"), { country: "us" });
+});
+
+test("bing_keyword_volume is a read-only tool in the bing toolset", async () => {
+  const { isWriteTool } = await import("../../dist/server.js");
+  assert.equal(toolsetOf("bing_keyword_volume"), "bing");
+  assert.equal(isWriteTool("bing_keyword_volume"), false);
+  assert.equal(isWriteTool("bing_submit_sitemap"), true);
 });

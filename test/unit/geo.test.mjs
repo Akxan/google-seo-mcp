@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { flattenNodes, auditNode, isQuestion, parseAgentOutput, parseSearchResults, rankSources, contentWords, keywordOverlap, isSummaryLabel, isFaqHeading, hasUpdatedLabel } from "../../dist/tools/geo.js";
+import { flattenNodes, auditNode, isQuestion, parseAgentOutput, parseSearchResults, rankSources, contentWords, keywordOverlap, isSummaryLabel, isFaqHeading, hasUpdatedLabel, parseIndexNowKeys, resolveIndexNowKey } from "../../dist/tools/geo.js";
 
 test("flattenNodes walks arrays and @graph", () => {
   const nodes = flattenNodes([{ "@context": "https://schema.org", "@graph": [{ "@type": "WebSite", name: "x" }, { "@type": ["Organization", "LocalBusiness"], name: "y" }] }, { "@type": "FAQPage", mainEntity: [] }]);
@@ -133,4 +133,41 @@ test("isQuestion handles accented question words, ¿ and every supported languag
   for (const s of ["Tips for your trip", "on page seo checklist", "seville jewish quarter map", "何塞", "Historia de la judería", "jüdisches viertel sevilla", "קבר"]) {
     assert.equal(isQuestion(s), false, s);
   }
+});
+
+test("INDEXNOW_KEYS: host to key or to { key, keyLocation }; hosts compare without www, scheme or case", () => {
+  assert.deepEqual(parseIndexNowKeys(undefined), {});
+  assert.deepEqual(parseIndexNowKeys('{"example.com":"aaa","https://WWW.Shop.example/":{"key":" bbb ","keyLocation":"https://shop.example/k/bbb.txt"}}'), {
+    "example.com": { key: "aaa" },
+    "shop.example": { key: "bbb", keyLocation: "https://shop.example/k/bbb.txt" },
+  });
+  assert.throws(() => parseIndexNowKeys("{not json"), /not valid JSON/);
+  assert.throws(() => parseIndexNowKeys('["aaa"]'), /must be a JSON object/);
+  assert.throws(() => parseIndexNowKeys('{"example.com":""}'), /no key for one of its hosts/);
+  assert.throws(() => parseIndexNowKeys('{"example.com":{"keyLocation":"https://example.com/x.txt"}}'), /no key for one of its hosts/);
+  // the error must not echo the configured value: it could hold other sites' keys
+  try { parseIndexNowKeys('{"example.com":"SECRETKEY", broken'); assert.fail("should throw"); } catch (e) { assert.ok(!e.message.includes("SECRETKEY")); }
+});
+
+test("IndexNow key for a host: the call's key, then the host's own entry, then the shared key", () => {
+  const env = { keys: '{"own.example":"ownkey","deep.example":{"key":"deepkey","keyLocation":"https://deep.example/keys/deepkey.txt"}}', key: "shared" };
+  assert.deepEqual(resolveIndexNowKey("example.com", {}, env), { key: "shared", keyLocation: "https://example.com/shared.txt", source: "INDEXNOW_KEY" });
+  assert.deepEqual(resolveIndexNowKey("own.example", {}, env), { key: "ownkey", keyLocation: "https://own.example/ownkey.txt", source: "INDEXNOW_KEYS" });
+  assert.deepEqual(resolveIndexNowKey("www.own.example", {}, env), { key: "ownkey", keyLocation: "https://www.own.example/ownkey.txt", source: "INDEXNOW_KEYS" }, "www form of a listed host uses the same key, file looked up on the host being submitted");
+  assert.deepEqual(resolveIndexNowKey("deep.example", {}, env), { key: "deepkey", keyLocation: "https://deep.example/keys/deepkey.txt", source: "INDEXNOW_KEYS" });
+  assert.deepEqual(resolveIndexNowKey("own.example", { key: "other" }, env), { key: "other", keyLocation: "https://own.example/other.txt", source: "key argument" });
+  assert.deepEqual(resolveIndexNowKey("deep.example", { key: "other" }, env).keyLocation, "https://deep.example/other.txt", "a different key does not inherit the listed key's file");
+  assert.deepEqual(resolveIndexNowKey("deep.example", { keyLocation: "https://deep.example/alt.txt" }, env), { key: "deepkey", keyLocation: "https://deep.example/alt.txt", source: "INDEXNOW_KEYS" });
+  assert.deepEqual(resolveIndexNowKey("example.com", { key: "" }, env), { key: "shared", keyLocation: "https://example.com/shared.txt", source: "INDEXNOW_KEY" }, "an empty key argument is no key argument");
+  assert.equal(resolveIndexNowKey("example.com", {}, {}), null);
+  assert.equal(resolveIndexNowKey("example.com", {}, { keys: '{"own.example":"ownkey"}' }), null, "another host's key is never borrowed");
+});
+
+test("IndexNow key location: INDEXNOW_KEY_LOCATION applies only to its own host and its own key", () => {
+  const env = { key: "shared", keyLocation: "https://www.example.com/static/shared.txt" };
+  assert.equal(resolveIndexNowKey("example.com", {}, env).keyLocation, "https://www.example.com/static/shared.txt");
+  assert.equal(resolveIndexNowKey("second.example", {}, env).keyLocation, "https://second.example/shared.txt", "a file on another host cannot vouch for this one");
+  assert.equal(resolveIndexNowKey("example.com", { key: "other" }, env).keyLocation, "https://example.com/other.txt");
+  assert.equal(resolveIndexNowKey("example.com", { key: "shared" }, env).keyLocation, "https://www.example.com/static/shared.txt", "the same key passed explicitly keeps its configured file");
+  assert.equal(resolveIndexNowKey("example.com", {}, { key: "shared", keyLocation: "not a url" }).keyLocation, "https://example.com/shared.txt");
 });
