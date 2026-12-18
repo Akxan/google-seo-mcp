@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { flattenNodes, auditNode, isQuestion, parseAgentOutput, parseSearchResults, rankSources, contentWords, keywordOverlap, isSummaryLabel, isFaqHeading, hasUpdatedLabel, parseIndexNowKeys, resolveIndexNowKey } from "../../dist/tools/geo.js";
+import { flattenNodes, auditNode, isQuestion, parseAgentOutput, parseSearchResults, rankSources, contentWords, keywordOverlap, isSummaryLabel, isFaqHeading, hasUpdatedLabel, parseIndexNowKeys, resolveIndexNowKey, entityGraphNotes } from "../../dist/tools/geo.js";
 
 test("flattenNodes walks arrays and @graph", () => {
   const nodes = flattenNodes([{ "@context": "https://schema.org", "@graph": [{ "@type": "WebSite", name: "x" }, { "@type": ["Organization", "LocalBusiness"], name: "y" }] }, { "@type": "FAQPage", mainEntity: [] }]);
@@ -170,4 +170,28 @@ test("IndexNow key location: INDEXNOW_KEY_LOCATION applies only to its own host 
   assert.equal(resolveIndexNowKey("example.com", { key: "other" }, env).keyLocation, "https://example.com/other.txt");
   assert.equal(resolveIndexNowKey("example.com", { key: "shared" }, env).keyLocation, "https://www.example.com/static/shared.txt", "the same key passed explicitly keeps its configured file");
   assert.equal(resolveIndexNowKey("example.com", {}, { key: "shared", keyLocation: "not a url" }).keyLocation, "https://example.com/shared.txt");
+});
+
+test("entityGraphNotes only holds an organization to account when the pages declare one", () => {
+  const base = { pages: 2, deadSameAs: false, phoneClaims: 0, pagesWithEntityId: 0, byReference: 0, retyped: 0 };
+  // A project site: a Person and a product with sameAs, everything referenced by @id. Nothing to fix.
+  const project = entityGraphNotes({ ...base, organizations: 0, sameAs: 3, byReference: 4 });
+  assert.equal(project.length, 1);
+  assert.match(project[0], /No Organization or LocalBusiness node/);
+  assert.ok(!project.some((n) => /this organization|No Organization node carries an @id/.test(n)));
+  // The same site with no sameAs at all is told so, without being called an organization.
+  const bare = entityGraphNotes({ ...base, organizations: 0, sameAs: 0, retyped: 2 });
+  assert.ok(bare.some((n) => /No sameAs on any node/.test(n)));
+  assert.ok(bare.some((n) => /give the author or publisher one @id/.test(n)));
+  assert.ok(!bare.some((n) => /this organization/.test(n)));
+  // A business keeps every check it had.
+  const business = entityGraphNotes({ ...base, organizations: 2, sameAs: 0, deadSameAs: true, phoneClaims: 1, retyped: 3, byReference: 1 });
+  assert.equal(business.length, 5);
+  assert.match(business[0], /nothing corroborates that this organization/);
+  assert.ok(business.some((n) => /No Organization node carries an @id/.test(n)));
+  assert.ok(business.some((n) => /1 page\(s\) declare a telephone/.test(n)));
+  assert.ok(business.some((n) => /give the organization one @id/.test(n)));
+  // One page cannot show whether the entity merges across pages, and a wired-up graph says nothing.
+  assert.deepEqual(entityGraphNotes({ ...base, pages: 1, organizations: 1, sameAs: 2, byReference: 1 }), []);
+  assert.deepEqual(entityGraphNotes({ ...base, organizations: 1, sameAs: 2, pagesWithEntityId: 2, byReference: 2 }), []);
 });

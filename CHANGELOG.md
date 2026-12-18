@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- `structured_data_audit` treated every site as an organization. On pages with no Organization or LocalBusiness node (a personal or project site, whose identity is a Person or a product) it reported "No sameAs anywhere: nothing corroborates that this organization is the one already known elsewhere" although those nodes carried `sameAs`, and it never checked whether their profiles exist. When no page declares an organization, `sameAs` is now read from the other nodes and each profile is fetched as before, one line says the organization checks were skipped, and the advice about `@id` names the author or publisher. Sites that declare an organization get the same report as before.
+
 ## [0.20.3] - 2026-12-18
 
 ### Security

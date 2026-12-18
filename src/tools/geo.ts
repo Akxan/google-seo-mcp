@@ -350,6 +350,26 @@ export function idWiring(nodes: Record<string, unknown>[]): { organizationId: st
   return { organizationId, referencedById, inlineRepeats };
 }
 
+/**
+ * Sentences about how well a set of pages says who is behind them. The checks on an organization (one @id,
+ * the same details everywhere) only mean something when the pages declare one: a personal or project site
+ * has a Person or a product instead, and used to be told that "this organization" had no sameAs while its
+ * own nodes carried several.
+ */
+export function entityGraphNotes(g: { organizations: number; pages: number; sameAs: number; deadSameAs: boolean; phoneClaims: number; pagesWithEntityId: number; byReference: number; retyped: number }): string[] {
+  const notes: string[] = [];
+  const org = g.organizations > 0;
+  if (!org) notes.push("No Organization or LocalBusiness node on these pages, so the checks on one (the same name, phone and address everywhere, one @id) were skipped. That is expected for a personal or project site; a business should declare one. sameAs was read from the other nodes (Person, the product) instead.");
+  if (!g.sameAs) notes.push(org
+    ? "No sameAs anywhere: nothing corroborates that this organization is the one already known elsewhere. Link the profiles that exist (Google Business, Wikipedia/Wikidata, social, directories)."
+    : "No sameAs on any node: nothing links the person or product described here to its profiles elsewhere. Link the ones that exist (code host, social, directories, Wikidata).");
+  if (g.deadSameAs) notes.push("A sameAs profile returns 404/410: a dead link weakens the identity claim rather than supporting it.");
+  if (g.phoneClaims) notes.push(`${g.phoneClaims} page(s) declare a telephone in schema that does not appear in the visible text; the two should agree.`);
+  if (org && !g.pagesWithEntityId && g.pages > 1) notes.push("No Organization node carries an @id, so each page declares a separate entity instead of one that merges across the site.");
+  if (g.retyped > g.byReference) notes.push(`publisher/author is retyped inline more often than referenced by @id; give the ${org ? "organization" : "author or publisher"} one @id and point at it.`);
+  return notes;
+}
+
 /* ---------- answer blocks: what an AI can lift off the page ----------
    AI answers are assembled from passages, not whole pages, so coverage is judged
    per heading-delimited block: does one exist for the question, and is the answer
@@ -699,6 +719,8 @@ export function registerGeoTools(server: McpServer) {
       }
       if (!urls.length) throw new Error("Provide urls[] or sitemapUrl.");
       const entities: { page: string; type: string; name?: unknown; telephone?: unknown; address?: unknown; sameAs?: unknown; url?: unknown; phoneVisible?: boolean | null }[] = [];
+      const sameAsOf = (v: unknown) => (Array.isArray(v) ? v : v ? [v] : []).filter((u): u is string => typeof u === "string");
+      const otherSameAs: string[] = []; // on Person, product and other nodes: used when no page declares an organization
       const pages = await mapLimit(urls, 4, async (url) => {
         try {
           const { $ } = await loadPage(url);
@@ -710,6 +732,7 @@ export function registerGeoTools(server: McpServer) {
           for (const n of nodes) {
             const t = typesOf(n).find((x) => ["Organization", "LocalBusiness", "TravelAgency", "TourOperator", "Corporation"].includes(x));
             if (t) entities.push({ page: url, type: t, name: n.name, telephone: n.telephone, address: n.address, sameAs: n.sameAs, url: n.url, phoneVisible: n.telephone == null ? null : (() => { const k = phoneKey(n.telephone); return k ? visibleDigits.includes(k) : null; })() });
+            else otherSameAs.push(...sameAsOf(n.sameAs));
           }
           const microdata = $("[itemscope]").length;
           return { url, jsonLdBlocks: blocks.length, entityId: wiring.organizationId, publisherByReference: wiring.referencedById, publisherRetyped: wiring.inlineRepeats, invalidJsonLd: invalid, microdataItems: microdata, types: [...new Set(nodes.flatMap(typesOf))], issues: audits.filter((x) => x.missingRequired.length || x.problems.length).map((x) => ({ types: x.types, missingRequired: x.missingRequired, problems: x.problems })), recommendations: audits.filter((x) => x.missingRecommended.length).map((x) => ({ types: x.types, missingRecommended: x.missingRecommended })), unknownTypes: audits.filter((x) => !x.known).flatMap((x) => x.types) };
@@ -718,7 +741,7 @@ export function registerGeoTools(server: McpServer) {
       const variants = (k: "name" | "telephone" | "address" | "sameAs" | "url") => { const m = new Map<string, string[]>(); for (const e of entities) { if (e[k] == null) continue; const v = JSON.stringify(e[k]); m.set(v, [...(m.get(v) ?? []), e.page]); } return [...m.entries()].map(([value, pagesFound]) => ({ value: JSON.parse(value), pages: pagesFound.length })); };
       const consistency = { organizationsFound: entities.length, name: variants("name"), telephone: variants("telephone"), address: variants("address"), sameAs: variants("sameAs"), url: variants("url") };
       const inconsistent = (["name", "telephone", "address", "sameAs", "url"] as const).filter((k) => consistency[k].length > 1);
-      const sameAsUrls = [...new Set(entities.flatMap((e) => (Array.isArray(e.sameAs) ? e.sameAs : e.sameAs ? [e.sameAs] : []).filter((u): u is string => typeof u === "string")))].slice(0, 20);
+      const sameAsUrls = [...new Set(entities.length ? entities.flatMap((e) => sameAsOf(e.sameAs)) : otherSameAs)].slice(0, 20);
       const sameAsChecked = a.checkSameAs && sameAsUrls.length
         ? await mapLimit(sameAsUrls, 4, async (url) => {
             try {
@@ -737,12 +760,7 @@ export function registerGeoTools(server: McpServer) {
       }, { pagesWithEntityId: 0, publisherByReference: 0, publisherRetyped: 0 });
       const typeCounts: Record<string, number> = {};
       for (const p of pages) for (const t of (p as { types?: string[] }).types ?? []) typeCounts[t] = (typeCounts[t] ?? 0) + 1;
-      const entityNotes: string[] = [];
-      if (!sameAsUrls.length) entityNotes.push("No sameAs anywhere: nothing corroborates that this organization is the one already known elsewhere. Link the profiles that exist (Google Business, Wikipedia/Wikidata, social, directories).");
-      if (sameAsChecked?.some((s) => s.state === "missing")) entityNotes.push("A sameAs profile returns 404/410: a dead link weakens the identity claim rather than supporting it.");
-      if (phoneClaims.length) entityNotes.push(`${phoneClaims.length} page(s) declare a telephone in schema that does not appear in the visible text; the two should agree.`);
-      if (!wiringTotals.pagesWithEntityId && pages.length > 1) entityNotes.push("No Organization node carries an @id, so each page declares a separate entity instead of one that merges across the site.");
-      if (wiringTotals.publisherRetyped > wiringTotals.publisherByReference) entityNotes.push("publisher/author is retyped inline more often than referenced by @id; give the organization one @id and point at it.");
+      const entityNotes = entityGraphNotes({ organizations: entities.length, pages: pages.length, sameAs: sameAsUrls.length, deadSameAs: Boolean(sameAsChecked?.some((x) => x.state === "missing")), phoneClaims: phoneClaims.length, pagesWithEntityId: wiringTotals.pagesWithEntityId, byReference: wiringTotals.publisherByReference, retyped: wiringTotals.publisherRetyped });
       return { pagesAudited: pages.length, typeCounts, entityGraph: { ...wiringTotals, sameAsProfiles: sameAsChecked, phoneNotVisibleOn: phoneClaims.length ? phoneClaims : undefined, notes: entityNotes.length ? entityNotes : undefined }, pagesWithoutSchema: pages.filter((p) => (p as { jsonLdBlocks?: number }).jsonLdBlocks === 0).map((p) => p.url), pagesWithIssues: pages.filter((p) => ((p as { issues?: unknown[] }).issues?.length ?? 0) > 0).length, entityConsistency: { ...consistency, inconsistentFields: inconsistent }, pages };
       } finally { stop(); }
     }),
