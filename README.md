@@ -1,20 +1,20 @@
 <div align="center">
 
-# google-seo-mcp
+# google-seo-mcp: SEO & GEO MCP server for AI agents
 
-**SEO & GEO MCP server for Claude Code, Codex, Cursor and any MCP client — Google Search Console, Google Analytics 4, PageSpeed Insights, structured data, llms.txt, WordPress and GitHub as 108 tools, so an assistant can diagnose and fix technical SEO, content and generative-engine-optimization issues in one conversation.**
+**SEO & GEO MCP server for Claude Code, ChatGPT, Codex, Cursor and any MCP client — Google Search Console, Google Analytics 4, Bing Webmaster Tools, PageSpeed Insights, structured data, llms.txt, WordPress and GitHub as 108 tools, so an assistant can diagnose and fix technical SEO, content and generative-engine-optimization issues in one conversation.**
 
 [![GitHub stars](https://img.shields.io/github/stars/Akxan/google-seo-mcp?style=flat&logo=github)](https://github.com/Akxan/google-seo-mcp/stargazers)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D22-brightgreen?logo=node.js&logoColor=white)](https://nodejs.org)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![Node](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FAkxan%2Fgoogle-seo-mcp%2Fmain%2Fpackage.json&query=%24.engines.node&label=node&color=brightgreen&logo=node.js&logoColor=white)](https://nodejs.org)
+[![TypeScript](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FAkxan%2Fgoogle-seo-mcp%2Fmain%2Fpackage.json&query=%24.devDependencies.typescript&label=TypeScript&color=3178C6&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![MCP](https://img.shields.io/badge/MCP-Model%20Context%20Protocol-8A2BE2)](https://modelcontextprotocol.io)
 [![Tools](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FAkxan%2Fgoogle-seo-mcp%2Fmain%2Ftest%2Ftools.snap.json&query=%24.length&label=tools&color=blue)](#what-it-can-do)
 [![Release](https://img.shields.io/github/v/release/Akxan/google-seo-mcp?display_name=tag)](https://github.com/Akxan/google-seo-mcp/releases)
 [![Deploy](https://github.com/Akxan/google-seo-mcp/actions/workflows/deploy.yml/badge.svg)](https://github.com/Akxan/google-seo-mcp/actions/workflows/deploy.yml)
 [![Last commit](https://img.shields.io/github/last-commit/Akxan/google-seo-mcp)](https://github.com/Akxan/google-seo-mcp/commits/main)
 
-Google Search Console · Google Analytics 4 · PageSpeed & CrUX · on-page and GEO audits · WordPress over SSH · GitHub
+Google Search Console · Google Analytics 4 · Bing Webmaster · PageSpeed & CrUX · on-page and GEO audits · WordPress over SSH · GitHub
 
 [Quick start](#quick-start) · [Tools](#what-it-can-do) · [Any agent](#works-with-any-agent) · [Architecture](#architecture) · [Configuration](#configuration) · [Deploy 24/7](#running-as-a-247-http-server) · [FAQ](#faq) · [中文文档](README.zh-CN.md)
 
@@ -24,7 +24,7 @@ Google Search Console · Google Analytics 4 · PageSpeed & CrUX · on-page and G
 
 ## Why
 
-**google-seo-mcp** is a [Model Context Protocol](https://modelcontextprotocol.io) server for **SEO automation with AI agents**. It connects **Google Search Console**, **Google Analytics 4 (GA4)**, **PageSpeed Insights / Core Web Vitals**, the **Chrome UX Report**, **Knowledge Graph**, **Wikidata**, **IndexNow**, **WordPress** (Yoast SEO, WP-CLI over SSH) and **GitHub**, and adds **GEO (generative engine optimization)** checks: AI crawler access for GPTBot, OAI-SearchBot, ClaudeBot and PerplexityBot, `llms.txt`, JSON-LD / schema.org structured data, E-E-A-T signals and AI citation tracking.
+**google-seo-mcp** is a [Model Context Protocol](https://modelcontextprotocol.io) server for **SEO automation with AI agents**. It connects **Google Search Console**, **Google Analytics 4 (GA4)**, **Bing Webmaster Tools**, **PageSpeed Insights / Core Web Vitals**, the **Chrome UX Report**, **Knowledge Graph**, **Wikidata**, **IndexNow**, **WordPress** (Yoast SEO, WP-CLI over SSH) and **GitHub**, and adds **GEO (generative engine optimization)** checks: AI crawler access for GPTBot, OAI-SearchBot, ClaudeBot and PerplexityBot, `llms.txt`, JSON-LD / schema.org structured data, E-E-A-T signals and AI citation tracking.
 
 Most SEO MCP servers wrap one API. Real SEO work crosses several: you find a striking-distance keyword in Search Console, check the landing page's engagement in GA4, audit the page, rewrite its title and FAQ, publish the change to WordPress or a static-site repo, then watch the numbers. This server gives an assistant every step of that loop as tools, with the guard-rails a public-facing site needs: read-only mode, destructive-action annotations, and untrusted-content instructions.
 
@@ -65,7 +65,7 @@ Plus `google_auth_status` for diagnostics, and `oauth_list_grants` / `oauth_revo
 
 | Layer | Choice | Notes |
 |---|---|---|
-| Runtime | Node.js ≥ 22.19, TypeScript 5, ES modules | no build-time codegen, `tsc` only; `undici` 8 requires Node 22.19 |
+| Runtime | Node.js ≥ 22.19, TypeScript 7, ES modules | no build-time codegen, `tsc` only; `undici` 8 requires Node 22.19 |
 | Protocol | MCP TypeScript SDK v2 (`@modelcontextprotocol/server`, `@modelcontextprotocol/node`) | MCP 2026-07-28 plus the 2025 revisions (back to 2024-11-05) for older clients; stdio for local clients, stateless Streamable HTTP for servers |
 | Google | `googleapis` (Search Console v1, Analytics Data v1beta, Analytics Admin v1beta, Gmail v1 read-only, optional) + `google-auth-library` | REST clients, no gRPC; service account or OAuth |
 | Web audits | `cheerio`, `image-size`, `sharp`, native `fetch` | PageSpeed Insights, CrUX (history and latest record with the LCP sub-part breakdown), Google Search Status Dashboard (core and spam update dates), Knowledge Graph, Wikidata, Wikimedia pageviews, Internet Archive CDX, Google Autocomplete, IndexNow, Perplexity, Brave, Places APIs over HTTPS |
@@ -464,15 +464,15 @@ test/               unit tests · smoke test · tool snapshot
 
 ### What is google-seo-mcp?
 
-google-seo-mcp is an open-source (MIT) [Model Context Protocol](https://modelcontextprotocol.io) server that lets an AI assistant do SEO and GEO work end to end: read Google Search Console and GA4 data, audit pages and structured data, check how AI search engines see a site, and publish fixes to WordPress or a GitHub-hosted static site. It exposes 108 tools and runs locally over stdio or as a 24/7 Streamable HTTP server.
+google-seo-mcp is an open-source (MIT) [Model Context Protocol](https://modelcontextprotocol.io) server that lets an AI assistant do SEO and GEO work end to end: read Google Search Console, GA4 and Bing Webmaster data, audit pages and structured data, check how AI search engines see a site, and publish fixes to WordPress or a GitHub-hosted static site. It exposes 108 tools and runs locally over stdio or as a 24/7 Streamable HTTP server.
 
 ### How is it different from other SEO MCP servers?
 
-Most SEO MCP servers wrap a single API, such as Search Console or a keyword database. google-seo-mcp covers the whole loop in one server: data (Search Console, GA4, PageSpeed, CrUX), diagnosis (striking-distance keywords, cannibalization, content decay, index coverage, site crawl), GEO checks (AI crawlers, `llms.txt`, answer coverage, citations) and publishing (WordPress, GitHub commits, image conversion), each write with a dry run.
+Most SEO MCP servers wrap a single API, such as Search Console or a keyword database. google-seo-mcp covers the whole loop in one server: data (Search Console, GA4, Bing Webmaster, PageSpeed, CrUX), diagnosis (striking-distance keywords, cannibalization, content decay, index coverage, site crawl), GEO checks (AI crawlers, `llms.txt`, answer coverage, citations) and publishing (WordPress, GitHub commits, image conversion), each write with a dry run.
 
 ### Which AI clients and models does it work with?
 
-It works with any MCP client: Claude Code, Claude Desktop and claude.ai, OpenAI Codex, Cursor, VS Code, Gemini CLI, Cline, Cherry Studio, n8n and Dify. Agents built with the Claude Agent SDK, OpenAI Agents SDK, LangChain, Google ADK or the Vercel AI SDK connect through their MCP client. The model needs function calling; see [Works with any agent](#works-with-any-agent).
+It works with any MCP client: Claude Code, Claude Desktop and claude.ai, ChatGPT, OpenAI Codex, Cursor, VS Code, Gemini CLI, Cline, Cherry Studio, n8n and Dify. ChatGPT cannot send a static token, so it connects to the HTTP server over OAuth (`SEO_MCP_OAUTH=1`, see [Connect a client](#connect-a-client)). Agents built with the Claude Agent SDK, OpenAI Agents SDK, LangChain, Google ADK or the Vercel AI SDK connect through their MCP client. The model needs function calling; see [Works with any agent](#works-with-any-agent).
 
 ### Do I need API keys, and does it cost anything?
 
@@ -507,7 +507,7 @@ Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for
 
 ## Keywords
 
-MCP server · Model Context Protocol · SEO MCP · GEO · generative engine optimization · AEO · answer engine optimization · AI SEO agent · AI search visibility · ChatGPT search · Perplexity · Google AI Overviews · Google AI Mode · AI Overviews clicks in Search Console · branded queries · Google core update · Google-Agent · SEO tools for Claude Code · Claude MCP · Claude Code · OpenAI Codex MCP · Cursor MCP · Gemini CLI MCP · Claude Agent SDK · OpenAI Agents SDK · LangChain MCP · n8n · Dify · DeepSeek · Google Search Console API · Bing Webmaster Tools API · Google Analytics 4 API · GA4 Data API · PageSpeed Insights API · Core Web Vitals · CrUX · technical SEO audit · site crawler · static site publishing · Astro · Cloudflare Pages · webp image pipeline · Gmail attachments · structured data · schema.org · JSON-LD · FAQPage · llms.txt · AI crawlers · GPTBot · ClaudeBot · PerplexityBot · robots.txt · sitemap · hreflang · keyword cannibalization · striking distance keywords · content decay · E-E-A-T · Knowledge Graph · Wikipedia pageviews · Wayback Machine · IndexNow · LCP breakdown · canonical host check · redirect chain · index bloat · WordPress SEO automation · Yoast SEO · WP-CLI · post scheduling · TypeScript
+MCP server · Model Context Protocol · SEO MCP · GEO · generative engine optimization · AEO · answer engine optimization · AI SEO agent · AI search visibility · AI visibility · SEO MCP for ChatGPT · ChatGPT search · Perplexity · Google AI Overviews · Google AI Mode · AI Overviews clicks in Search Console · branded queries · Google core update · Google-Agent · SEO tools for Claude Code · Claude MCP · Claude Code · OpenAI Codex MCP · Cursor MCP · Gemini CLI MCP · Claude Agent SDK · OpenAI Agents SDK · LangChain MCP · n8n · Dify · DeepSeek · Google Search Console API · Bing Webmaster Tools API · Google Analytics 4 API · GA4 Data API · PageSpeed Insights API · Core Web Vitals · CrUX · technical SEO audit · site crawler · static site publishing · Astro · Cloudflare Pages · webp image pipeline · Gmail attachments · structured data · schema.org · JSON-LD · FAQPage · llms.txt · AI crawlers · GPTBot · ClaudeBot · PerplexityBot · robots.txt · sitemap · hreflang · keyword research · Bing keyword search volume · keyword cannibalization · striking distance keywords · content decay · E-E-A-T · Knowledge Graph · Wikipedia pageviews · Wayback Machine · IndexNow · LCP breakdown · canonical host check · redirect chain · index bloat · digital marketing automation · WordPress SEO automation · Yoast SEO · WP-CLI · post scheduling · TypeScript
 
 ## Star history
 

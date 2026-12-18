@@ -105,9 +105,10 @@ console.log(await c.callTool({ name: "gsc_list_sites", arguments: {} }));
 
 | 内容 | 由什么生成 | 校验 |
 |---|---|---|
-| 两份 README 与 `package.json` 的工具总数、分组计数 | `npm run docs:sync` | `npm test` 跑 `sync-readme.mjs --check` |
+| 两份 README、`package.json` 与落地页（`docs/index.html`、`docs/zh/index.html`）的工具总数，README 的分组计数 | `npm run docs:sync` | `npm test` 跑 `sync-readme.mjs --check` |
 | 两份 README 正文里的 token 估算（`34k tokens`、`约 3.4 万 token`） | 同上，数据来自 `test/tools.size.json`（`test/smoke.mjs` 每次跑时写出，已 gitignore） | 同上 |
-| 工具数徽章 | shields 动态徽章直读 `test/tools.snap.json` | 无需 |
+| 文档里写的 Node 最低版本和 TypeScript 主版本（README 的 Tech stack 的 Runtime 行、中文 README、`CONTRIBUTING.md`、`llms.txt`、两个落地页） | 同上，从 `package.json` 的 `engines.node` 和 `devDependencies.typescript` 读 | 同上；某处改了措辞、同步对不上时也会报错并点名文件 |
+| 工具数徽章、Node 徽章、TypeScript 徽章 | shields 动态徽章直读 `test/tools.snap.json` 和 `package.json` | 无需 |
 | 发行版徽章、部署徽章 | GitHub Releases / Actions | 无需 |
 
 两个陷阱：
@@ -122,12 +123,21 @@ console.log(await c.callTool({ name: "gsc_list_sites", arguments: {} }));
 | 新增或改动工具 | 两份 README 的工具表（名字 + 一句话说明）、配置表（新密钥）、`CHANGELOG.md`；值得展示的新工具加进示例提示 |
 | 接入新的外部服务或数据源 | README 的 **Tech stack** 表、**Architecture** 的 mermaid 图（External 节点）、**Keywords** 段；`package.json` 的 `description` 与 `keywords` |
 | 工具总数变化 | **GitHub 仓库描述**：`npm run docs:sync` 会在 `package.json` 描述变动时打印现成的 `gh repo edit --description ...` 命令，照抄执行即可。描述不在仓库里，没有任何自动校验，只能靠这一步 |
-| 运行环境要求变化 | 这里是**两组**数字，不要混为一谈、也不要「对齐」成同一个数：<br>**对外的最低要求**——`package.json` 的 `engines` 与 README 的 Tech stack 的 Runtime 行，两处必须一致，且不低于依赖的实际下限（现在是 22.19，undici 8 定的；2026-12-11 合并 undici 8 时从 22 提上来）。写低了是真 bug：照着它装的人跑不起来（2026-09-24 修过一次，README 还写着 18）。<br>**我们自己构建与运行的版本**——`Dockerfile` 的 `FROM node:` 与 CI 的 `node-version`，两处一致即可，只要不低于上面那组。它比最低要求新是正常的（现在是 26），不要为了「四处一致」把它降下来，也不要把最低要求抬上去、平白挡住还跑得动的用户 |
-| 新增集成领域 | 仓库主题：`gh repo edit --add-topic x --remove-topic y`。**上限 20 个且已用满**，加新的必须先删旧的。**换之前先查数**：`gh api "search/repositories?q=topic:X&per_page=1" --jq .total_count`。主题页按星数排序，几十万仓库的大主题（`typescript` 54 万）我们永远排不上，几十个仓库的小主题（`yoast` 44）又没人逛；留「几百到十几万、且正是目标用户会点」的。2026-11-27 按数据重排：去掉 `typescript`、`github`（6 万，太泛）、`yoast`、`pagespeed-insights`（212，`core-web-vitals` 已覆盖），加 `claude-code`（13 万，核心用户群）、`seo-tools`（1.6 千，9 月删它时没看数据）、`aeo`（1.4 千）、`seo-audit`（877）。`geo` 仍不用（易被理解成地理） |
+| 运行环境要求变化 | 这里是**两组**数字，不要混为一谈、也不要「对齐」成同一个数：<br>**对外的最低要求**——只改 `package.json` 的 `engines`，然后 `npm run docs:sync`：文档里每一处（见上表）都由它改写，徽章自己读 `package.json`（2026-12-18 起；此前徽章写着 `>=22`、TypeScript 写着 5，各自过期了一周和几个月没人发现）。它不能低于依赖的实际下限（现在是 22.19，undici 8 定的；2026-12-11 合并 undici 8 时从 22 提上来）。写低了是真 bug：照着它装的人跑不起来（2026-09-24 修过一次，README 还写着 18）。<br>**我们自己构建与运行的版本**——`Dockerfile` 的 `FROM node:` 与 CI 的 `node-version`，两处一致即可，只要不低于上面那组。它比最低要求新是正常的（现在是 26），不要为了「四处一致」把它降下来，也不要把最低要求抬上去、平白挡住还跑得动的用户 |
+| 新增集成领域 | 仓库主题：`gh repo edit --add-topic x --remove-topic y`。**上限 20 个且已用满**，加新的必须先删旧的。**换之前先查数**：`gh api "search/repositories?q=topic:X&per_page=1" --jq .total_count`。主题页按星数排序，几十万仓库的大主题（`typescript` 54 万）我们永远排不上，几十个仓库的小主题（`yoast` 44）又没人逛；留「几百到十几万、且正是目标用户会点」的。2026-11-27 按数据重排：去掉 `typescript`、`github`（6 万，太泛）、`yoast`、`pagespeed-insights`（212，`core-web-vitals` 已覆盖），加 `claude-code`（13 万，核心用户群）、`seo-tools`（1.6 千，9 月删它时没看数据）、`aeo`（1.4 千）、`seo-audit`（877）。`geo` 仍不用（易被理解成地理）。**比仓库数更有用的是我们在这个主题里按星数排第几**：`gh api "search/repositories?q=topic:X+stars:>我们的星数&per_page=1" --jq .total_count` 加 1 就是名次，排在一百名以外等于看不见。2026-12-18（36 星）按名次再排：去掉 `ai-agents`（54 万）、`claude`（8 万）、`google-analytics`（第 181，`ga4` 第 18 已覆盖）、`structured-data`（第 100），加 `digital-marketing`（第 22）、`ai-visibility`（第 34）、`keyword-research`（第 38）、`ai-seo`（第 38）。`indexnow` 只有 259 个仓库但我们排第 8，留着；`bing`（第 129）、`chatgpt`（2.8 万）加了也看不见，没加。`mcp`、`mcp-server`、`model-context-protocol`、`seo`、`claude-code`、`wordpress` 排不上也留着，它们是别人用 `topic:` 筛选时的身份 |
 | 发版 | 版本号、CHANGELOG 段落、tag、GitHub Release（见「新增或修改工具的完整流程」第 8 步）。发行说明用英文、按领域分组，口径与 README 一致。**`CITATION.cff` 的 `version` 与 `date-released` 一起改**（GitHub 侧栏的「Cite this repository」读它，没有任何校验） |
-| 新增要付费密钥的工具、改了 GEO 标签表支持的语言 | 两份 README 的 FAQ（「Do I need API keys…」「Does it work for sites in languages other than English?」及中文对应两问）跟着改；根目录 `llms.txt` 里的事实段同理。FAQ 里的工具总数由 `docs:sync` 同步，别手写别的数 |
-| 一句话定位（README 首段加粗句、`package.json` 描述）变了 | 重做分享图 `docs/assets/social-preview.png`（1280×640，用 `sharp` 从 SVG 渲染，故意不写工具数免得过期），再到仓库 Settings → General → Social preview 上传：**GitHub 没有上传分享图的 API**，只能在网页上传 |
+| 新增要付费密钥的工具、改了 GEO 标签表支持的语言 | 两份 README 的 FAQ（「Do I need API keys…」「Does it work for sites in languages other than English?」及中文对应两问）跟着改；根目录 `llms.txt` 里的事实段同理。**落地页也有一份 FAQ**（`docs/index.html` 与 `docs/zh/index.html`，各六问，可见文字和页面里的 JSON-LD 两处必须逐字相同）：README 里对应的答案改了就一起改。FAQ 里的工具总数由 `docs:sync` 同步，别手写别的数 |
+| 一句话定位（README 首段加粗句、`package.json` 描述）变了 | 重做分享图 `docs/assets/social-preview.png`：改 `scripts/social-preview.mjs` 顶部的文字（副标题、客户端一行、标签），`node scripts/social-preview.mjs` 重新渲染（1280×640，故意不写工具数免得过期；2026-12-18 之前没留源文件，只能照着旧图量尺寸重画）。落地页的首屏文字和 `<title>`、描述也一起改。再到仓库 Settings → General → Social preview 上传：**GitHub 没有上传分享图的 API**，只能在网页上传 |
 | 发版之后 | 看一眼 GitHub 的 Security 页：新依赖可能立刻带来 Dependabot 告警（sharp 0.34 在 0.7.0 发布几分钟后就报了两个高危） |
+
+### 落地页（GitHub Pages，2026-12-18 起）
+
+`docs/` 由 GitHub Pages 直接发布（main 分支的 `/docs`，`.nojekyll` 关掉 Jekyll），地址 `https://akxan.github.io/google-seo-mcp/`，仓库「About」栏的网址指向它。英文页 `docs/index.html`、中文页 `docs/zh/index.html`，共用 `docs/assets/site.css`，没有 JS、没有外部字体；`docs/sitemap.xml` 列这两页。每页带 canonical、hreflang、Open Graph 和 JSON-LD（英文页是 SoftwareApplication + SoftwareSourceCode + FAQPage）。JSON-LD 里故意不写版本号，免得每次发版都要改。
+
+- 做它的原因：2026-12-18 用搜索引擎查项目名和「SEO MCP server …」这类词，结果里全是别人的 PyPI 页、目录站条目和测评文章，这个仓库一条都没出现；而访客里能看到来源的大头是 ChatGPT 推荐来的。落地页给搜索引擎和 AI 一个标题、描述、结构化数据都由我们控制的页面。
+- 页面上只写能在 README 里核实的事实，不写评分、用户数这类没有依据的东西。改了 README 的定位、FAQ、安装步骤或安全措施，对照改这两页。
+- 改动只涉及 `docs/` 时不会触发服务器部署（部署工作流把 `docs/` 当文档）；Pages 自己的构建在仓库 Actions 里叫「pages build and deployment」，推送后一两分钟生效。
+- 项目页用不了自己的 `robots.txt`（要放在 `akxan.github.io` 根上，那不归这个仓库管），所以没有放。
 
 ### 三、明确不做
 

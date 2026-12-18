@@ -1,7 +1,9 @@
-# Google SEO MCP
+# Google SEO MCP：给 AI 助手用的 SEO 与 GEO MCP 服务
 
-把 **Google Search Console**、**Google Analytics 4**、PageSpeed 与 CrUX、网页与 GEO 审计（结构化数据、llms.txt、AI 爬虫）、
-可选的 WordPress（SSH + WP-CLI）和 GitHub 封装成一个 MCP 服务，让 Claude、Codex、Cursor 等任何 MCP 客户端
+[English](README.md) · 中文
+
+把 **Google Search Console**、**Google Analytics 4**、Bing 站长工具、PageSpeed 与 CrUX、网页与 GEO 审计（结构化数据、llms.txt、AI 爬虫）、
+可选的 WordPress（SSH + WP-CLI）和 GitHub 封装成一个 MCP 服务，让 Claude、ChatGPT、Codex、Cursor 等任何 MCP 客户端
 可以直接查询你网站的搜索表现、索引状态和 GA4 流量，并动手修改页面，用于日常 SEO / GEO 运维。
 
 支持两种运行方式：
@@ -499,15 +501,15 @@ Cookie 为 `HttpOnly`、`SameSite=Lax`，HTTPS 下带 `Secure`；表单带 CSRF 
 
 ### google-seo-mcp 是什么？
 
-google-seo-mcp 是一个开源（MIT）的 [Model Context Protocol](https://modelcontextprotocol.io) 服务，让 AI 助手从头到尾完成 SEO 和 GEO 工作：读取 Google Search Console 和 GA4 数据，审计页面和结构化数据，检查 AI 搜索引擎怎么看你的网站，再把修改发布到 WordPress 或托管在 GitHub 上的静态站。共 108 个工具，可以在本机通过 stdio 运行，也可以作为 Streamable HTTP 服务 24 小时运行。
+google-seo-mcp 是一个开源（MIT）的 [Model Context Protocol](https://modelcontextprotocol.io) 服务，让 AI 助手从头到尾完成 SEO 和 GEO 工作：读取 Google Search Console、GA4 和 Bing 站长工具的数据，审计页面和结构化数据，检查 AI 搜索引擎怎么看你的网站，再把修改发布到 WordPress 或托管在 GitHub 上的静态站。共 108 个工具，可以在本机通过 stdio 运行，也可以作为 Streamable HTTP 服务 24 小时运行。
 
 ### 和其他 SEO MCP 有什么不同？
 
-大多数 SEO MCP 只封装一个 API，比如只接 Search Console 或某个关键词数据库。google-seo-mcp 把整个流程放进一个服务：数据（Search Console、GA4、PageSpeed、CrUX）、诊断（排名 8–20 的机会词、关键词互抢、内容衰退、索引覆盖、全站爬取）、GEO 检查（AI 爬虫、`llms.txt`、问答覆盖、AI 引用），以及发布（WordPress、GitHub 提交、图片转换），每个写入操作都能先 dryRun 预览。
+大多数 SEO MCP 只封装一个 API，比如只接 Search Console 或某个关键词数据库。google-seo-mcp 把整个流程放进一个服务：数据（Search Console、GA4、Bing 站长工具、PageSpeed、CrUX）、诊断（排名 8–20 的机会词、关键词互抢、内容衰退、索引覆盖、全站爬取）、GEO 检查（AI 爬虫、`llms.txt`、问答覆盖、AI 引用），以及发布（WordPress、GitHub 提交、图片转换），每个写入操作都能先 dryRun 预览。
 
 ### 支持哪些 AI 客户端和模型？
 
-任何 MCP 客户端都能用：Claude Code、Claude 桌面版和 claude.ai、OpenAI Codex、Cursor、VS Code、Gemini CLI、Cline、Cherry Studio、n8n、Dify。用 Claude Agent SDK、OpenAI Agents SDK、LangChain、Google ADK、Vercel AI SDK 写的 agent 通过各自的 MCP 客户端接入。模型需要支持函数调用（function calling），详见「接入任何 agent、SDK 和第三方模型」一节。
+任何 MCP 客户端都能用：Claude Code、Claude 桌面版和 claude.ai、ChatGPT、OpenAI Codex、Cursor、VS Code、Gemini CLI、Cline、Cherry Studio、n8n、Dify。ChatGPT 填不了固定令牌，要连 HTTP 服务并走 OAuth（`SEO_MCP_OAUTH=1`，见「连接客户端」一节）。用 Claude Agent SDK、OpenAI Agents SDK、LangChain、Google ADK、Vercel AI SDK 写的 agent 通过各自的 MCP 客户端接入。模型需要支持函数调用（function calling），详见「接入任何 agent、SDK 和第三方模型」一节。
 
 ### 需要哪些 API 密钥，要花钱吗？
 
