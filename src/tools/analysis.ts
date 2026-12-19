@@ -334,10 +334,103 @@ export function localRank(places: RankedPlace[], placeId: string, top = 10) {
   };
 }
 
-/** One line a reader can act on, from the per-query ranks. Pure. */
-export function rankSummary(results: { query: string; rank?: number | null; error?: string }[]) {
+export interface RankPoint { at: string; placeId: string; query: string; language: string; region?: string; near: [number, number]; radiusKm: number; rank: number | null; lookedAt: number; complete: boolean }
+
+/**
+ * The wording that is sent to Google and that matches a run to its earlier ones: trimmed, single-spaced,
+ * lower-cased. Places orders results differently for "Jewish Quarter tour" and "jewish quarter tour"
+ * (measured: 18 of the first 20 positions differed), so a series must always send the same string. Pure.
+ */
+export function normalizeRankQuery(q: string): string {
+  return q.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * Two runs belong to one series when they ask the same thing from the same place: business, wording,
+ * language, country, radius, and a search point within about a kilometre (two decimals: the centre of a
+ * service area is Google's to move by a few metres, and that must not start a new series). Pure.
+ */
+export function rankSeriesKey(p: Pick<RankPoint, "placeId" | "query" | "language" | "region" | "near" | "radiusKm">): string {
+  return [p.placeId, normalizeRankQuery(p.query), p.language.toLowerCase(), (p.region ?? "").toLowerCase(), p.near[0].toFixed(2), p.near[1].toFixed(2), p.radiusKm].join("|");
+}
+
+export type RankMove = "up" | "down" | "same" | "entered" | "dropped" | "absent" | "not comparable";
+
+/**
+ * How a run compares with an earlier one. A run only vouches for the places it looked at: "not in the
+ * first 20" says nothing about a business that was 35th last time, so that pair is "not comparable", not
+ * "dropped". A list that ended by itself (`complete`) vouches for every position. `change` is positions
+ * gained (positive) or lost. Pure.
+ */
+export function rankMove(prev: Pick<RankPoint, "rank" | "lookedAt" | "complete">, cur: Pick<RankPoint, "rank" | "lookedAt" | "complete">): { move: RankMove; change: number | null } {
+  const depth = (p: Pick<RankPoint, "lookedAt" | "complete">) => (p.complete ? Infinity : p.lookedAt);
+  if (prev.rank != null && cur.rank != null) {
+    const change = prev.rank - cur.rank;
+    return { move: change > 0 ? "up" : change < 0 ? "down" : "same", change };
+  }
+  if (prev.rank == null && cur.rank == null) return { move: "absent", change: null };
+  if (prev.rank != null) return { move: prev.rank <= depth(cur) ? "dropped" : "not comparable", change: null };
+  return { move: cur.rank! <= depth(prev) ? "entered" : "not comparable", change: null };
+}
+
+export interface RankDelta { date: string; daysAgo: number; rank: number | null; move: RankMove; change: number | null }
+
+/** A query's movement against the latest run from an earlier day, and against the first run on record when that is another one. Null until an earlier day exists. Pure. */
+export function rankTrend(history: RankPoint[], current: RankPoint): { previous: RankDelta; first?: RankDelta; runs: number } | null {
+  const key = rankSeriesKey(current);
+  const day = current.at.slice(0, 10);
+  const earlier = history.filter((h) => h.at.slice(0, 10) < day && rankSeriesKey(h) === key).sort((x, y) => x.at.localeCompare(y.at));
+  if (!earlier.length) return null;
+  const delta = (h: RankPoint): RankDelta => ({ date: h.at.slice(0, 10), daysAgo: Math.round((Date.parse(day) - Date.parse(h.at.slice(0, 10))) / 86_400_000), rank: h.rank, ...rankMove(h, current) });
+  const prev = earlier[earlier.length - 1];
+  return { previous: delta(prev), first: earlier[0] !== prev ? delta(earlier[0]) : undefined, runs: earlier.length };
+}
+
+/** Parse the rank history file, skipping anything malformed. Pure. */
+export function parseRankHistory(text: string): RankPoint[] {
+  const out: RankPoint[] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const j = JSON.parse(line) as Partial<RankPoint>;
+      if (typeof j.at !== "string" || typeof j.placeId !== "string" || typeof j.query !== "string" || typeof j.language !== "string") continue;
+      if (!Array.isArray(j.near) || j.near.length !== 2 || !j.near.every((n) => typeof n === "number" && Number.isFinite(n)) || typeof j.radiusKm !== "number") continue;
+      out.push({ at: j.at, placeId: j.placeId, query: j.query, language: j.language, region: typeof j.region === "string" ? j.region : undefined, near: [j.near[0], j.near[1]], radiusKm: j.radiusKm, rank: typeof j.rank === "number" ? j.rank : null, lookedAt: typeof j.lookedAt === "number" ? j.lookedAt : 0, complete: j.complete === true });
+    } catch { /* skip */ }
+  }
+  return out;
+}
+
+/**
+ * Remember this run's positions in <dir>/local-rank-history.jsonl and return each query's trend, in the
+ * order given. Kept per line: when, which business, the search (wording, language, country, point,
+ * radius) and the position; no competitor names. One line per series per day, a second one the same day
+ * only when the position changed. Synchronous read and append, like the review history. Never throws.
+ */
+export function recordRankPoints(dir: string, points: RankPoint[]): (ReturnType<typeof rankTrend>)[] {
+  try {
+    const file = path.join(dir, "local-rank-history.jsonl");
+    const history = fs.existsSync(file) ? parseRankHistory(fs.readFileSync(file, "utf8")) : [];
+    const lines: string[] = [];
+    const trends = points.map((point) => {
+      const key = rankSeriesKey(point);
+      const mine = history.filter((h) => rankSeriesKey(h) === key);
+      const last = mine[mine.length - 1];
+      const sameDay = last && last.at.slice(0, 10) === point.at.slice(0, 10);
+      if (!sameDay || last.rank !== point.rank) { lines.push(JSON.stringify(point)); history.push(point); }
+      return rankTrend(history, point);
+    });
+    if (lines.length) { fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(file, `${lines.join("\n")}\n`); }
+    return trends;
+  } catch { return points.map(() => null); }
+}
+
+/** One line a reader can act on, from the per-query ranks (and their movement, when earlier runs exist). Pure. */
+export function rankSummary(results: { query: string; rank?: number | null; error?: string; trend?: { previous: { move: RankMove } } | null }[]) {
   const done = results.filter((r) => !r.error);
   const ranked = done.filter((r) => r.rank != null).sort((a, b) => a.rank! - b.rank!);
+  const moves = done.map((r) => r.trend?.previous.move).filter((m): m is RankMove => !!m);
+  const count = (...which: RankMove[]) => moves.filter((m) => which.includes(m)).length;
   return {
     queries: results.length,
     inTop3: ranked.filter((r) => r.rank! <= 3).length,
@@ -346,6 +439,7 @@ export function rankSummary(results: { query: string; rank?: number | null; erro
     failed: results.length - done.length || undefined,
     best: ranked[0] ? { query: ranked[0].query, rank: ranked[0].rank } : undefined,
     worst: ranked.length > 1 ? { query: ranked[ranked.length - 1].query, rank: ranked[ranked.length - 1].rank } : undefined,
+    sinceLastRun: moves.length ? { up: count("up"), down: count("down"), entered: count("entered"), dropped: count("dropped"), unchanged: count("same", "absent") } : undefined,
   };
 }
 
@@ -827,9 +921,9 @@ export function registerAnalysisTools(server: McpServer) {
     {
       title: "Local ranking vs competitors (Places API)",
       description:
-        "Where a business ranks on Google Maps for the searches a customer would type, and who is ahead: runs each query through Places Text Search centred on a point (default: the business itself) and returns the business's position, the top places with their ratings and review counts, and what the places above it have in common. Use reviews_snapshot for the business's own reviews. The order is Places relevance for a searcher at that point: close to the local pack and the Maps app, which also personalise, so compare runs over time rather than trusting one position. Each query costs one billed Text Search request per page, plus one place lookup per call; needs GOOGLE_PLACES_API_KEY.",
+        "Where a business ranks on Google Maps for the searches a customer would type, and who is ahead: runs each query through Places Text Search centred on a point (default: the business itself) and returns the business's position, the top places with their ratings and review counts, and what the places above it have in common. With a data directory the server remembers each run, and a later run of the same search reports how the position moved. Use reviews_snapshot for the business's own reviews. The order is Places relevance for a searcher at that point: close to the local pack and the Maps app, which also personalise, so read the movement between runs rather than one position. Each query costs one billed Text Search request per page, plus one place lookup per call; needs GOOGLE_PLACES_API_KEY.",
       inputSchema: {
-        queries: z.array(z.string().min(2)).min(1).max(10).describe("What a customer would search, e.g. ['walking tour', 'private guide']. Naming the city is optional: results are biased to `near`."),
+        queries: z.array(z.string().min(2)).min(1).max(10).describe("What a customer would search, e.g. ['walking tour', 'private guide']. Naming the city is optional: results are biased to `near`. Sent lower-cased, so a search always matches its earlier runs."),
         site: z.string().optional().describe("Site whose business is registered in GOOGLE_PLACE_IDS, e.g. 'example.com'. With one registered business, site and placeId may both be omitted."),
         placeId: z.string().optional().describe("Google Place ID of the business to look for."),
         near: z.object({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) }).optional().describe("Where the searcher is. Default: the business's own location. Rank changes with it: try the city centre or a district your customers stay in."),
@@ -851,7 +945,12 @@ export function registerAnalysisTools(server: McpServer) {
         const centre = a.near ? { ...a.near, from: "near argument" } : placeCentre(me);
         if (!centre) throw new Error("Google returns no location for this business. Pass near with the latitude and longitude to search from.");
         let halted: string | null = null;
-        const results = await mapLimit(a.queries, 3, async (q) => {
+        const businessId = me.id ?? resolved.placeId;
+        const ended = new Map<string, boolean>();
+        type RankResult = { query: string; error?: string } & Partial<ReturnType<typeof localRank>>;
+        const queries = [...new Set(a.queries.map(normalizeRankQuery))].filter((q) => q.length >= 2);
+        if (!queries.length) throw new Error("queries holds nothing to search for.");
+        const results = await mapLimit(queries, 3, async (q): Promise<RankResult> => {
           if (halted) return { query: q, error: halted };
           try {
             const places: RankedPlace[] = [];
@@ -863,21 +962,29 @@ export function registerAnalysisTools(server: McpServer) {
               pageToken = d.nextPageToken;
               if (!pageToken) break;
             }
-            return { query: q, ...localRank(places, me.id ?? resolved.placeId) };
+            ended.set(q, !pageToken);
+            return { query: q, ...localRank(places, businessId) };
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
             if (/HTTP (429|403)\b/.test(msg)) halted = msg;
             return { query: q, error: msg };
           }
         });
-        if (results.every((r) => "error" in r)) throw new Error((results[0] as { error: string }).error);
+        if (results.every((r) => r.error)) throw new Error(results[0].error);
+        const dir = envValue("SEO_MCP_DATA_DIR");
+        const ok = results.filter((r) => !r.error);
+        const at = new Date().toISOString();
+        const trends = dir ? recordRankPoints(dir, ok.map((r) => ({ at, placeId: businessId, query: r.query, language: a.language, region: a.region, near: [Number(centre.latitude.toFixed(5)), Number(centre.longitude.toFixed(5))], radiusKm: a.radiusKm, rank: r.rank ?? null, lookedAt: r.of ?? 0, complete: ended.get(r.query) ?? false }))) : [];
+        const trendOf = new Map(ok.map((r, i) => [r, trends[i] ?? undefined]));
+        const rows = results.map((r) => (r.error ? r : { query: r.query, rank: r.rank, of: r.of, trend: trendOf.get(r), ahead: r.ahead, top: r.top }));
         return {
           business: { placeId: resolved.placeId, resolvedFrom: resolved.source, name: me.displayName?.text, rating: me.rating, reviewCount: me.userRatingCount },
           near: { latitude: round(centre.latitude, 5), longitude: round(centre.longitude, 5), radiusKm: a.radiusKm, from: centre.from },
-          summary: rankSummary(results as { query: string; rank?: number | null; error?: string }[]),
-          results,
+          summary: rankSummary(rows),
+          results: rows,
+          tracking: dir && !trends.some(Boolean) ? "First run on record for these searches from this point; a run on a later day reports how each position moved." : undefined,
           requests,
-          note: "Positions are Places Text Search order for a searcher at this point and language. A null rank means the business was not among the places returned (up to 20 per page); ask for more pages or a narrower query before reading it as invisible.",
+          note: "Positions are Places Text Search order for a searcher at this point and language. A null rank means the business was not among the places returned (up to 20 per page); ask for more pages or a narrower query before reading it as invisible. The order is not stable at the margins: the same search minutes apart can move a place a few positions, or in and out of the last ones, so read a change of two or three places as noise.",
         };
       } finally { stop(); }
     }),

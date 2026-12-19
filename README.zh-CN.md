@@ -75,7 +75,7 @@
 | `wikipedia_pageviews` | 通过 Wikidata 找到某个实体在各语言维基百科的条目，给出逐月浏览量、同比变化与季节性高峰（免费，无需密钥） |
 | `brand_mentions` | 全网品牌提及及是否已链接（需 `BRAVE_API_KEY`，免费额度） |
 | `reviews_snapshot` | Google 商家评分、评价数与最近几条评价，并给出和之前几次相比新增了多少评价、评分变了多少（需 `GOOGLE_PLACES_API_KEY`，需开结算；站点登记在 `GOOGLE_PLACE_IDS` 后传 `site` 即可） |
-| `local_rank_check` | 商家在 Google 地图上的本地排名：按顾客会搜的词、从你指定的位置搜，给出商家排第几、排在前面的是谁、它们的评分和评价数（同样用 `GOOGLE_PLACES_API_KEY`，每个词每页一次计费请求） |
+| `local_rank_check` | 商家在 Google 地图上的本地排名：按顾客会搜的词、从你指定的位置搜，给出商家排第几、排在前面的是谁、它们的评分和评价数，以及和之前几次相比每个词升了还是降了（同样用 `GOOGLE_PLACES_API_KEY`，每个词每页一次计费请求） |
 | `github_get_file` / `github_list_dir` / `github_search_code` / `github_list_commits` / `github_build_status` / `github_commit_files` / `github_commit_image` | 读写 GitHub 仓库：一次提交多个文件（整文件、对大文件做局部 find/replace、base64 二进制），从网址取图在服务器上转 webp、旋转、按区域裁剪或缩放、生成变体后提交（dryRun 返回预览图，先看再提交）；静态站可从任何客户端修改（用 `GITHUB_TOKEN` 或本机 `gh` 登录）；`github_build_status` 查提交后站点是否真的构建成功并上线（检查项、部署记录，或对不回报状态的托管商直接抓页面验证）；`github_get_file` 一次可读一个文件，也可一次读最多 20 个；用 `find` 可以在整个文件里搜索，返回行号和字节偏移（私有仓库的代码搜索查不到内容时用它）；`github_build_status` 配了只读 Cloudflare 令牌后还能读 Workers Builds 与 Pages 的部署状态；`github_list_dir` 加 `recursive` 一次列出某个目录下的全部文件，不用一层一层翻 |
 | `gmail_get_message` | 读取一封邮件的正文（纯文本或 HTML 转文本，支持分页），用于接收别人邮件发来的文章草稿或修改意见 |
 | `oauth_list_grants` / `oauth_revoke_grant` | 查看谁通过 OAuth 连着这台服务(客户端名、权限范围、调用次数、最后一次调用),并一键吊销;只有运营者令牌能看到这两个工具,通过 OAuth 连进来的客户端看不到 |

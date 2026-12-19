@@ -1,6 +1,6 @@
 {
   "name": "google-seo-mcp",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "description": "SEO & GEO MCP server for Claude Code, ChatGPT, Cursor, Codex and any AI agent: Google Search Console, Google Analytics 4, Bing Webmaster, keyword research, PageSpeed & Core Web Vitals, structured data, llms.txt, AI crawler and AI citation checks, WordPress (Yoast, WP-CLI) and GitHub publishing, as 109 tools. Read-only mode, dry runs, self-hosted",
   "main": "dist/index.js",
   "scripts": {

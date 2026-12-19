@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parsePlaceIds, resolvePlace, placesError, reviewTrend, parseReviewHistory, recordReviewPoint, localRank, rankSummary, placeCentre } from "../../dist/tools/analysis.js";
+import { parsePlaceIds, resolvePlace, placesError, reviewTrend, parseReviewHistory, recordReviewPoint, localRank, rankSummary, placeCentre, normalizeRankQuery, rankSeriesKey, rankMove, rankTrend, parseRankHistory, recordRankPoints } from "../../dist/tools/analysis.js";
 import { errorKind } from "../../dist/server.js";
 
 // Google's own documentation example (the Google office in Sydney), not anybody's business here.
@@ -183,9 +183,119 @@ test("rankSummary: counts, the queries where the business is missing, and failur
   const s = rankSummary([
     { query: "a", rank: 2 }, { query: "b", rank: 11 }, { query: "c", rank: null }, { query: "d", rank: 7 }, { query: "e", error: "Places API: HTTP 429" },
   ]);
-  assert.deepEqual(s, { queries: 5, inTop3: 1, inTop10: 2, notFound: ["c"], failed: 1, best: { query: "a", rank: 2 }, worst: { query: "b", rank: 11 } });
+  assert.deepEqual(s, { queries: 5, inTop3: 1, inTop10: 2, notFound: ["c"], failed: 1, best: { query: "a", rank: 2 }, worst: { query: "b", rank: 11 }, sinceLastRun: undefined });
   const one = rankSummary([{ query: "a", rank: 1 }]);
   assert.equal(one.worst, undefined);
   assert.equal(one.failed, undefined);
   assert.deepEqual(rankSummary([{ query: "a", rank: null }]).notFound, ["a"]);
+});
+
+const run = (over = {}) => ({ at: "2026-03-08T08:00:00.000Z", placeId: ID, query: "walking tour", language: "en", region: undefined, near: [40.41678, -3.70379], radiusKm: 10, rank: 12, lookedAt: 20, complete: false, ...over });
+
+test("normalizeRankQuery: one spelling per search, because Google orders results by the exact string", () => {
+  assert.equal(normalizeRankQuery("  Jewish   Quarter\tTour "), "jewish quarter tour");
+  assert.equal(normalizeRankQuery("GUÍA Turístico"), "guía turístico");
+  assert.equal(normalizeRankQuery("   "), "");
+});
+
+test("rankSeriesKey: same search from the same place is one series, whatever the spacing, case or a few metres of drift", () => {
+  const base = rankSeriesKey(run());
+  assert.equal(rankSeriesKey(run({ query: "  Walking   TOUR " })), base);
+  assert.equal(rankSeriesKey(run({ near: [40.4171, -3.7041] })), base, "the centre of a service area moves by metres");
+  assert.equal(rankSeriesKey(run({ language: "EN" })), base);
+  for (const other of [{ query: "walking tours" }, { language: "es" }, { region: "es" }, { radiusKm: 5 }, { near: [40.45, -3.70379] }, { placeId: OTHER }]) {
+    assert.notEqual(rankSeriesKey(run(other)), base, JSON.stringify(other));
+  }
+});
+
+test("rankMove: positions gained and lost", () => {
+  assert.deepEqual(rankMove(run({ rank: 12 }), run({ rank: 7 })), { move: "up", change: 5 });
+  assert.deepEqual(rankMove(run({ rank: 3 }), run({ rank: 9 })), { move: "down", change: -6 });
+  assert.deepEqual(rankMove(run({ rank: 4 }), run({ rank: 4 })), { move: "same", change: 0 });
+  assert.deepEqual(rankMove(run({ rank: null }), run({ rank: null })), { move: "absent", change: null });
+});
+
+test("rankMove: a run only vouches for the places it looked at", () => {
+  // Was 12th, now missing from the first 20: that is a drop.
+  assert.equal(rankMove(run({ rank: 12 }), run({ rank: null, lookedAt: 20 })).move, "dropped");
+  // Was 35th (three pages), now one page of 20 without it: nothing is known.
+  assert.equal(rankMove(run({ rank: 35, lookedAt: 60 }), run({ rank: null, lookedAt: 20 })).move, "not comparable");
+  // ...unless today's list ended by itself after 20: then it is nowhere.
+  assert.equal(rankMove(run({ rank: 35, lookedAt: 60 }), run({ rank: null, lookedAt: 20, complete: true })).move, "dropped");
+  // Missing from 20 before, 15th now: it entered.
+  assert.equal(rankMove(run({ rank: null, lookedAt: 20 }), run({ rank: 15 })).move, "entered");
+  // Missing from 20 before, 35th now with more pages: it may have been 35th all along.
+  assert.equal(rankMove(run({ rank: null, lookedAt: 20 }), run({ rank: 35, lookedAt: 60 })).move, "not comparable");
+  // The earlier list ended after 3 places without it: wherever it is now, it is new.
+  assert.equal(rankMove(run({ rank: null, lookedAt: 3, complete: true }), run({ rank: 35, lookedAt: 60 })).move, "entered");
+});
+
+test("rankTrend: against the latest earlier day and the first run; same-day and other series ignored", () => {
+  const history = [
+    run({ at: "2026-01-01T08:00:00.000Z", rank: null }),
+    run({ at: "2026-02-01T08:00:00.000Z", rank: 18 }),
+    run({ at: "2026-02-01T08:00:00.000Z", rank: 2, query: "private guide" }),
+    run({ at: "2026-03-01T08:00:00.000Z", rank: 12 }),
+    run({ at: "2026-03-08T07:00:00.000Z", rank: 1 }),
+  ];
+  const t = rankTrend(history, run({ rank: 9 }));
+  assert.deepEqual(t.previous, { date: "2026-03-01", daysAgo: 7, rank: 12, move: "up", change: 3 });
+  assert.deepEqual(t.first, { date: "2026-01-01", daysAgo: 66, rank: null, move: "entered", change: null });
+  assert.equal(t.runs, 3);
+  assert.equal(rankTrend(history, run({ query: "never asked before" })), null);
+  assert.equal(rankTrend([run({ at: "2026-03-08T01:00:00.000Z" })], run()), null, "only a same-day run: nothing to compare yet");
+  assert.equal(rankTrend([run({ at: "2026-03-07T01:00:00.000Z" })], run()).first, undefined);
+});
+
+test("parseRankHistory keeps well-formed lines only", () => {
+  const good = JSON.stringify(run());
+  const text = [good, "", "{broken", JSON.stringify({ ...run(), near: [1] }), JSON.stringify({ ...run(), query: 5 }), JSON.stringify({ at: "x", placeId: ID, query: "q", language: "en", near: [1, 2], radiusKm: 10 })].join("\n");
+  const rows = parseRankHistory(text);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0], run());
+  assert.deepEqual(rows[1], { at: "x", placeId: ID, query: "q", language: "en", region: undefined, near: [1, 2], radiusKm: 10, rank: null, lookedAt: 0, complete: false });
+});
+
+test("recordRankPoints: one line per search per day unless the position moved; trends come back in order", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rank-test-"));
+  try {
+    const file = path.join(dir, "local-rank-history.jsonl");
+    const lines = () => fs.readFileSync(file, "utf8").trim().split("\n");
+    const day1 = "2026-03-01T08:00:00.000Z";
+    assert.deepEqual(recordRankPoints(dir, [run({ at: day1, rank: 12 }), run({ at: day1, rank: null, query: "private guide" })]), [null, null]);
+    assert.equal(lines().length, 2);
+    recordRankPoints(dir, [run({ at: "2026-03-01T09:00:00.000Z", rank: 12 })]);
+    assert.equal(lines().length, 2, "same day, same position: nothing added");
+    recordRankPoints(dir, [run({ at: "2026-03-01T10:00:00.000Z", rank: 11 })]);
+    assert.equal(lines().length, 3, "same day, moved: recorded");
+    const [guide, walking, fresh] = recordRankPoints(dir, [run({ at: "2026-03-08T08:00:00.000Z", rank: 6, query: "private guide" }), run({ at: "2026-03-08T08:00:00.000Z", rank: 14 }), run({ at: "2026-03-08T08:00:00.000Z", rank: 1, query: "brand name" })]);
+    assert.equal(guide.previous.move, "entered");
+    assert.deepEqual([walking.previous.rank, walking.previous.move, walking.previous.change], [11, "down", -3], "compared with the last line of the earlier day");
+    assert.equal(fresh, null);
+    assert.equal(lines().length, 6);
+    for (const l of lines()) assert.deepEqual(Object.keys(JSON.parse(l)).sort(), ["at", "complete", "language", "lookedAt", "near", "placeId", "query", "radiusKm", "rank"], "no names of other businesses are kept");
+    // The same query twice in one call is one line.
+    recordRankPoints(dir, [run({ at: "2026-03-09T08:00:00.000Z", rank: 3 }), run({ at: "2026-03-09T08:00:00.000Z", rank: 3 })]);
+    assert.equal(lines().length, 7);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("recordRankPoints never throws when the directory cannot be written", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rank-test-"));
+  try {
+    const blocker = path.join(dir, "a-file");
+    fs.writeFileSync(blocker, "x");
+    assert.deepEqual(recordRankPoints(path.join(blocker, "sub"), [run(), run({ query: "b" })]), [null, null]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("rankSummary counts movement only when earlier runs exist", () => {
+  const t = (move) => ({ previous: { move } });
+  const s = rankSummary([
+    { query: "a", rank: 2, trend: t("up") }, { query: "b", rank: 11, trend: t("down") }, { query: "c", rank: null, trend: t("absent") },
+    { query: "d", rank: 7, trend: t("entered") }, { query: "e", rank: 5, trend: t("same") }, { query: "f", rank: null, trend: t("dropped") },
+    { query: "g", rank: 9 }, { query: "h", rank: 30, trend: t("not comparable") }, { query: "i", error: "Places API: HTTP 429" },
+  ]);
+  assert.deepEqual(s.sinceLastRun, { up: 1, down: 1, entered: 1, dropped: 1, unchanged: 2 });
+  assert.equal(rankSummary([{ query: "a", rank: 2 }, { query: "b", rank: null, trend: null }]).sinceLastRun, undefined);
 });

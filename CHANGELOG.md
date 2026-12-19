@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-19
+
+### Added
+- `local_rank_check` remembers each run when the server has a data directory, and a later run of the same search reports how the position moved: against the latest earlier day and against the first run on record (`up`, `down`, `same`, `entered`, `dropped`, `absent`), with a count of each in the summary. A run only vouches for the places it looked at, so "not in the first 20" after "35th" is reported as `not comparable`, not as a drop. Kept per run: the date, the business, the search (wording, language, country, point, radius) and the position; no names of other businesses.
+
+### Changed
+- `local_rank_check` sends each query lower-cased and single-spaced. Places orders results by the exact string: the same three words with different capitals gave a list that differed in 18 of the first 20 positions, which would have made two runs of "the same" search incomparable.
+- The reply says that positions are not stable at the margins: an identical search a minute apart placed a business 20th and then outside the first 20.
+
 ## [0.21.0] - 2026-12-19
 
 ### Added
@@ -418,7 +427,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.1...HEAD
+[0.21.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.5...v0.21.0
 [0.20.5]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.4...v0.20.5
 [0.20.4]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.3...v0.20.4
