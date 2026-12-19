@@ -166,6 +166,14 @@ if (unquoted.length && !(check && edits.length)) { // with edits pending in --ch
   process.exit(1);
 }
 
+// The declared minimum is only true while something runs the tests on it: the workflow's matrix has to list it.
+const sameVersion = (a, b) => a.replace(/(\.0)+$/, "") === b.replace(/(\.0)+$/, "");
+const matrixNodes = (fs.readFileSync(".github/workflows/deploy.yml", "utf8").match(/^\s*node:\s*\[(.*)\]\s*$/m)?.[1] ?? "").split(",").map((v) => v.replace(/["'\s]/g, ""));
+if (!matrixNodes.some((v) => sameVersion(v, nodeMin))) {
+  console.error(`.github/workflows/deploy.yml does not run the tests on Node ${nodeMin} (package.json engines: ${pkg.engines.node}); put it in the test job's matrix`);
+  process.exit(1);
+}
+
 if (check) {
   if (edits.length) { console.error(`docs are stale (${edits.join(", ")}); run: npm run docs:sync`); process.exit(1); }
   console.log(`docs in sync: ${total} tools`, counts);

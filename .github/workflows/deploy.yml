@@ -15,10 +15,14 @@ jobs:
     name: Build & test
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22.19.0", "26"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: 26, cache: npm }
+        with: { node-version: "${{ matrix.node }}", cache: npm }
       - run: npm ci --ignore-scripts
       - run: npm run build
       - run: npm test
@@ -52,6 +56,10 @@ jobs:
         # Seen twice on 2026-12-11 and three times on 2026-12-18, when two whole runs of three quick attempts failed and
         # a re-run a quarter of an hour later went through: the gaps last minutes, so the waits grow (about 12 minutes of
         # trying in all). Retry only ssh's own failure (exit 255); any other code is the deploy script failing.
+        # When every attempt fails the job is red, but the commit is not stranded if the server runs
+        # deploy/vps-auto-pull.sh from cron: it sees that the tests passed and updates itself a few minutes later.
+        # Each failure also says whether port 443 on the same address answers, to tell a filtered SSH port from
+        # a route that is down altogether.
         run: |
           waits=(20 40 60 90 120 180)
           attempts=$(( ${#waits[@]} + 1 ))
@@ -62,7 +70,9 @@ jobs:
             [ "$status" -ne 255 ] && exit "$status"
             [ "$attempt" -eq "$attempts" ] && break
             wait="${waits[$((attempt - 1))]}"
-            echo "::warning::SSH to the server failed (attempt $attempt of $attempts); retrying in $wait s"
+            if timeout 10 bash -c 'exec 3<>"/dev/tcp/$0/443"' "${{ secrets.VPS_HOST }}" 2>/dev/null; then web="port 443 answers"; else web="port 443 does not answer either"; fi
+            echo "::warning::SSH to the server failed (attempt $attempt of $attempts; $web); retrying in $wait s"
             sleep "$wait"
           done
+          echo "::error::SSH never reached the server. A server that runs deploy/vps-auto-pull.sh from cron picks this commit up by itself within about ten minutes; otherwise re-run this job."
           exit 255

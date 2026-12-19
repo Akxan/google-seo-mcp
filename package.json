@@ -1,10 +1,10 @@
 {
   "name": "google-seo-mcp",
-  "version": "0.21.2",
+  "version": "0.21.3",
   "description": "SEO & GEO MCP server for Claude Code, ChatGPT, Cursor, Codex and any AI agent: Google Search Console, Google Analytics 4, Bing Webmaster, keyword research, PageSpeed & Core Web Vitals, structured data, llms.txt, AI crawler and AI citation checks, WordPress (Yoast, WP-CLI) and GitHub publishing, as 109 tools. Read-only mode, dry runs, self-hosted",
   "main": "dist/index.js",
   "scripts": {
-    "test": "node --test test/unit/ && node test/smoke.mjs && node test/oauth-http.mjs && node scripts/sync-readme.mjs --check",
+    "test": "node --test \"test/unit/*.test.mjs\" && node test/smoke.mjs && node test/oauth-http.mjs && node scripts/sync-readme.mjs --check",
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",

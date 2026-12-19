@@ -9,12 +9,14 @@ FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43dd
 RUN apk add --no-cache openssh-client git ca-certificates
 WORKDIR /app
 ENV NODE_ENV=production MCP_TRANSPORT=http MCP_HOST=0.0.0.0 MCP_PORT=8080 HOME=/home/node
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/dist ./dist
-COPY scripts ./scripts
-COPY test/tools.snap.json ./test/tools.snap.json
-COPY package.json ./
-RUN mkdir -p /home/node/.ssh /data && chown -R node:node /home/node /app /data
+# Ownership is set while copying. A `chown -R /app` afterwards rewrites every file into a second layer:
+# it stored node_modules twice and made the image a third larger (1.02 GB instead of about 0.65 GB).
+RUN mkdir -p /home/node/.ssh /data /app/test && chown node:node /home/node /home/node/.ssh /data /app /app/test
+COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=build --chown=node:node /app/dist ./dist
+COPY --chown=node:node scripts ./scripts
+COPY --chown=node:node test/tools.snap.json ./test/tools.snap.json
+COPY --chown=node:node package.json ./
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1

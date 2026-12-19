@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-19
+
+### Added
+- `deploy/vps-auto-pull.sh`: a fallback for the push-triggered deploy, run from cron on the server. The workflow deploys by opening an SSH connection from a GitHub runner, and some days that connection never arrives: eight deploys in nine days either failed or needed a re-run, the longest waiting 99 minutes. The server now asks GitHub itself whether `main` has a newer commit, and deploys it when every test job of that commit passed, at least three minutes ago, and the change is more than docs. It needs no inbound connection and no credentials for a public repository, does not rebuild a commit whose update failed, and prints a line only when the situation changes.
+- CI runs the tests on the declared minimum Node version (22.19.0) as well as on the version the image is built with. `npm test` fails if the workflow stops listing the minimum from `package.json`.
+
+### Fixed
+- `npm test` works on Node 22. The unit tests were listed by passing a directory to `node --test`, which Node 22 rejects, so on the minimum supported version the suite never started. The server itself was never affected: the build and all 253 unit tests pass on 22.19.0.
+- `deploy/backup-data.sh` also backs up `local-rank-history.jsonl` and `reviews-history.jsonl`. They are the one thing in the data directory that cannot be rebuilt, and the nightly backup covered only the two databases. `audit.log` stays out on purpose: it has a 30-day limit of its own.
+- The Docker image is a third smaller (about 0.65 GB instead of 1.02 GB). A `chown -R /app` after the copy stored `node_modules` a second time; ownership is now set while copying.
+
+### Changed
+- `deploy/vps-self-update.sh` takes a lock, so a push-triggered update and the fallback cannot rebuild at the same time, and records the commit that came up healthy in `.git/deployed-sha`.
+- When SSH from the runner fails, the deploy job reports whether port 443 on the same address answers, and its final error says that a server running the fallback will pick the commit up by itself.
+
 ## [0.21.2] - 2026-12-19
 
 ### Security
@@ -437,7 +452,8 @@ Code scanning (CodeQL) is now on for this repository. Its first run reported ten
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.2...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.3...HEAD
+[0.21.3]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.5...v0.21.0
