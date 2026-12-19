@@ -129,6 +129,8 @@ npm install
 npm run build
 ```
 
+只能从源码安装：本项目没有发布到 npm。npm 上那个叫 `google-seo-mcp` 的包是另一位作者的同名项目，与本项目无关，`npx google-seo-mcp` 跑起来的不是这个服务。
+
 Claude Code：
 
 ```bash

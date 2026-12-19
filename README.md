@@ -157,6 +157,8 @@ npm run build
 cp .env.example .env      # fill in credentials (see below)
 ```
 
+Installing from source is the only way: this project is not published to npm. The package called `google-seo-mcp` on npm is an unrelated project by a different author, so `npx google-seo-mcp` does not run this server.
+
 ### Google credentials
 
 **Service account (recommended, works unattended):** create a service account in the Cloud project, download its JSON key, set `GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json` in `.env`, then add the service-account email as a user on each Search Console property (permission *Full*) and each GA4 property (role *Viewer*, or *Editor* if it should write with `ga_create_custom_dimension` / `ga_create_key_event`).
