@@ -7,8 +7,8 @@ authors:
 repository-code: "https://github.com/Akxan/google-seo-mcp"
 url: "https://akxan.github.io/google-seo-mcp/"
 license: MIT
-version: 0.20.3
-date-released: 2026-12-18
+version: 0.20.4
+date-released: 2026-12-19
 keywords:
   - model-context-protocol
   - mcp-server

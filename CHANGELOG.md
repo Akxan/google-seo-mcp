@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.20.4] - 2026-12-19
+
 ### Fixed
 - `structured_data_audit` treated every site as an organization. On pages with no Organization or LocalBusiness node (a personal or project site, whose identity is a Person or a product) it reported "No sameAs anywhere: nothing corroborates that this organization is the one already known elsewhere" although those nodes carried `sameAs`, and it never checked whether their profiles exist. When no page declares an organization, `sameAs` is now read from the other nodes and each profile is fetched as before, one line says the organization checks were skipped, and the advice about `@id` names the author or publisher. Sites that declare an organization get the same report as before.
 
@@ -393,7 +395,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.3...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.4...HEAD
+[0.20.4]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.3...v0.20.4
 [0.20.3]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.2...v0.20.3
 [0.20.2]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.1...v0.20.2
 [0.20.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.0...v0.20.1
