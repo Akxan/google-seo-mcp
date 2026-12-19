@@ -5,7 +5,7 @@ import http from "node:http";
 import * as cheerio from "cheerio";
 import { normalizeUrl, cleanUrl } from "../../dist/tools/crawl.js";
 import { normalizePath } from "../../dist/tools/gsc.js";
-import { cruxRating, diagnoseLcp, hostFromProperty, waybackCdxUrl, parseCdxRows, parseWikipediaUrl, summarizePageviews } from "../../dist/tools/analysis.js";
+import { cruxNoData, cruxRating, diagnoseLcp, hostFromProperty, waybackCdxUrl, parseCdxRows, parseWikipediaUrl, summarizePageviews } from "../../dist/tools/analysis.js";
 
 const ROBOTS = `User-agent: *\nDisallow: /wp-admin/\nAllow: /wp-admin/admin-ajax.php\nDisallow: /private*\n\nUser-agent: GPTBot\nDisallow: /\n\nSitemap: https://example.com/sitemap.xml\n`;
 
@@ -428,4 +428,16 @@ test("hiddenAiText finds hidden instructions to AI systems and ignores ordinary 
   assert.match(found.join(" | "), /Ignore all previous instructions/);
   assert.match(found.join(" | "), /asistentes de IA/);
   assert.ok(!found.some((t) => /opening hours|Menu|date of the visit/.test(t)), "visible text, a 0.9em font and plain hidden menus are not flagged");
+});
+
+test("cruxNoData is an answer about the site, not an error", () => {
+  const origin = cruxNoData("https://example.com", "origin", "PHONE");
+  assert.equal(origin.hasData, false);
+  assert.equal(origin.target, "https://example.com");
+  assert.match(origin.note, /no record for this origin/);
+  assert.match(origin.note, /formFactor='ALL'/, "a single device class needs more traffic, so the wider query is worth one more try");
+  assert.match(origin.note, /pagespeed/, "points at the tool that does have numbers");
+  const page = cruxNoData("https://example.com/a/", "url", "ALL");
+  assert.match(page.note, /scope='origin'/, "a page without data may still have an origin record");
+  assert.doesNotMatch(page.note, /formFactor='ALL'/, "already asking for all devices");
 });

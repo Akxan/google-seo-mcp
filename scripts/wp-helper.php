@@ -2,7 +2,7 @@
 /**
  * General WordPress/Yoast helper executed via `wp eval-file`. Input JSON on STDIN, output JSON on STDOUT.
  *   wp eval-file wp-helper.php <action>
- * Actions: post_index, seo_status, bulk_seo, media_list, media_update, terms_list, term_update,
+ * Actions: post_index, seo_status, seo_update, bulk_seo, media_list, media_update, terms_list, term_update,
  *          internal_links, redirects_list, redirect_add, redirect_delete, schema_get, schema_set,
  *          seo_settings_get, seo_settings_set, revisions_list, revision_restore, purge_site
  */
@@ -12,14 +12,50 @@ $in = defined('SEO_MCP_TEST') ? [] : (json_decode(stream_get_contents(STDIN) ?: 
 function h_out($d) { echo json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); exit(0); }
 function h_fail($m) { echo json_encode(['error' => $m]); exit(1); }
 
-function h_yoast_rebuild($id, $type = 'post') {
+/** Rebuild one Yoast indexable. Returns 'rebuilt' or 'created'; anything else is 'error: <message>'. */
+function h_yoast_rebuild_state($id, $type = 'post') {
   try {
     $r = YoastSEO()->classes->get(\Yoast\WP\SEO\Repositories\Indexable_Repository::class);
     $b = YoastSEO()->classes->get(\Yoast\WP\SEO\Builders\Indexable_Builder::class);
     $i = $r->find_by_id_and_type($id, $type, false);
-    if ($i) $b->build($i); else $b->build_for_id_and_type($id, $type);
-    return true;
-  } catch (Throwable $e) { return $e->getMessage(); }
+    if ($i) { $b->build($i); return 'rebuilt'; }
+    $b->build_for_id_and_type($id, $type);
+    return 'created';
+  } catch (Throwable $e) { return 'error: ' . $e->getMessage(); }
+}
+
+/** true when the indexable was rebuilt, otherwise the error message. */
+function h_yoast_rebuild($id, $type = 'post') {
+  $s = h_yoast_rebuild_state($id, $type);
+  return h_rebuild_ok($s) ? true : substr($s, 7);
+}
+
+function h_rebuild_ok($state) { return $state === 'rebuilt' || $state === 'created'; }
+
+/**
+ * seo_update writes only Yoast's own post meta. The server sends nothing else, this is the second lock:
+ * a key that is not one of Yoast's is refused before anything is written.
+ */
+function h_is_yoast_key($k) { return is_string($k) && preg_match('/^_yoast_wpseo_[a-z0-9_-]+\z/', $k) === 1; }
+
+/** Keys seo_update may read back: Yoast's, plus the featured image id the reply carries. */
+function h_is_readable_key($k) { return h_is_yoast_key($k) || $k === '_thumbnail_id'; }
+
+/**
+ * Check a seo_update request before it touches the database. Returns null when it may run, else why not.
+ * Pure: the caller passes what it read from WordPress.
+ */
+function h_seo_update_refusal($id, $postExists, $set, $requireCategory, $categories) {
+  if (!$id || !$postExists) return "post $id not found";
+  if (!is_array($set) || !count($set)) return 'nothing to update';
+  foreach ($set as $k => $v) {
+    if (!h_is_yoast_key($k)) return 'refusing to write meta key ' . (is_string($k) ? $k : '(not a string)');
+    if (!is_string($v)) return "value of $k must be a string";
+  }
+  if ($requireCategory && !in_array((int) $requireCategory, array_map('intval', $categories), true)) {
+    return "Post $id is not in category " . (int) $requireCategory . ' (it is in ' . (implode(', ', $categories) ?: 'none') . '); assign the category first, Yoast ignores a primary category the post does not have.';
+  }
+  return null;
 }
 
 function h_purge($id) {
@@ -168,6 +204,31 @@ switch ($action) {
     h_out(['count' => count($out), 'posts' => $out]);
   }
 
+  case 'seo_update': {
+    // Everything wp_update_seo does to one post in a single WordPress start-up. It used to be one `wp`
+    // command per field, then a rebuild, a purge and a read: each of them boots WordPress (about 1.2 s
+    // on a shared host), so a two-field edit took 5 to 6 s and a ten-field one more than 15.
+    $id = (int) ($in['id'] ?? 0);
+    $set = $in['set'] ?? [];
+    $want = (int) ($in['requireCategory'] ?? 0);
+    $cats = [];
+    if ($want && $id) { $t = wp_get_post_terms($id, 'category', ['fields' => 'ids']); if (is_array($t)) $cats = array_map('intval', $t); }
+    $why = h_seo_update_refusal($id, $id ? (bool) get_post($id) : false, $set, $want, $cats);
+    if ($why !== null) h_fail($why);
+    // update_post_meta() strips slashes from what it is given, so the value is slashed first: `wp post meta
+    // update`, which this replaces, does the same, and the stored text is exactly what the caller sent.
+    foreach ($set as $k => $v) { if ($v === '') delete_post_meta($id, $k); else update_post_meta($id, $k, wp_slash($v)); }
+    $state = h_yoast_rebuild_state($id);
+    try { $purged = implode(',', h_purge($id)) ?: 'none'; } catch (Throwable $e) { $purged = 'purge failed: ' . substr($e->getMessage(), 0, 100); }
+    $meta = [];
+    foreach ($in['read'] ?? [] as $k) {
+      if (!h_is_readable_key($k)) continue;
+      $v = get_post_meta($id, $k, true);
+      if (is_scalar($v) && (string) $v !== '') $meta[$k] = (string) $v;
+    }
+    h_out(['id' => $id, 'indexable' => $state, 'cachePurged' => $purged, 'meta' => (object) $meta]);
+  }
+
   case 'bulk_seo': {
     $keys = ['seoTitle' => '_yoast_wpseo_title', 'metaDescription' => '_yoast_wpseo_metadesc', 'focusKeyword' => '_yoast_wpseo_focuskw', 'canonical' => '_yoast_wpseo_canonical'];
     $results = [];
@@ -185,7 +246,7 @@ switch ($action) {
       $updated = [];
       foreach ($keys as $field => $meta) {
         if (!array_key_exists($field, $it)) continue;
-        if ($it[$field] === '' || $it[$field] === null) delete_post_meta($id, $meta); else update_post_meta($id, $meta, (string) $it[$field]);
+        if ($it[$field] === '' || $it[$field] === null) delete_post_meta($id, $meta); else update_post_meta($id, $meta, wp_slash((string) $it[$field]));
         $updated[] = $field;
       }
       if (array_key_exists('noindex', $it)) {

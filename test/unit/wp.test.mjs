@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_POSTS_PER_READ, postMetaFrom, readPostsPhp, shapePost } from "../../dist/tools/wp.js";
+import { MAX_POSTS_PER_READ, postMetaFrom, readPostsPhp, seoMetaUpdates, shapePost } from "../../dist/tools/wp.js";
 
 test("postMetaFrom reads Yoast fields and the featured image from raw meta", () => {
   const m = postMetaFrom(new Map(Object.entries({
@@ -46,4 +46,25 @@ test("shapePost keeps the single-post reply, omits or cuts content, and reports 
   assert.ok(cut.post_content.startsWith("x".repeat(2000) + "\n…(cut here: 5000 chars in all"), "long content in a batch is cut and says how to get the rest");
   assert.deepEqual(shapePost({ id: 99, error: "not found" }, true), { ID: 99, error: "Post 99 not found." });
   assert.equal(shapePost({ ...row, meta: [] }, true).yoast.seoTitle, "", "an empty meta list from PHP is still read");
+});
+
+test("seoMetaUpdates writes only the fields that were passed, and an empty value means delete", () => {
+  assert.deepEqual(seoMetaUpdates({}), [], "nothing passed, nothing written");
+  assert.deepEqual(seoMetaUpdates({ seoTitle: "A \"quoted\" title \\ %%sep%% %%sitename%%", metaDescription: "" }), [
+    ["_yoast_wpseo_title", "A \"quoted\" title \\ %%sep%% %%sitename%%"],
+    ["_yoast_wpseo_metadesc", ""],
+  ], "text goes through untouched; the empty string is kept so the helper deletes the meta");
+  assert.deepEqual(seoMetaUpdates({ noindex: true }), [["_yoast_wpseo_meta-robots-noindex", "1"]]);
+  assert.deepEqual(seoMetaUpdates({ noindex: false }), [["_yoast_wpseo_meta-robots-noindex", "2"]], "Yoast stores 2 for an explicit index");
+  assert.deepEqual(seoMetaUpdates({ noindex: null }), [["_yoast_wpseo_meta-robots-noindex", ""]], "null goes back to the site default");
+  assert.deepEqual(seoMetaUpdates({ cornerstone: true, primaryCategory: 7, robotsAdvanced: ["noarchive", "nosnippet"] }), [
+    ["_yoast_wpseo_is_cornerstone", "1"],
+    ["_yoast_wpseo_primary_category", "7"],
+    ["_yoast_wpseo_meta-robots-adv", "noarchive,nosnippet"],
+  ]);
+  assert.deepEqual(seoMetaUpdates({ cornerstone: false, primaryCategory: null, robotsAdvanced: [] }).map(([, v]) => v), ["", "", ""], "each of the three clears its meta");
+  const all = seoMetaUpdates({ seoTitle: "t", metaDescription: "d", focusKeyword: "k", canonical: "https://example.com/a/", noindex: false, ogTitle: "o", ogDescription: "o", ogImage: "https://example.com/i.jpg", twitterTitle: "t", twitterDescription: "t", twitterImage: "https://example.com/i.jpg", schemaPageType: "FAQPage", schemaArticleType: "Article", cornerstone: true, primaryCategory: 3, breadcrumbTitle: "b", robotsAdvanced: ["none"] });
+  assert.equal(all.length, 17, "every documented field maps to one meta key");
+  assert.equal(new Set(all.map(([k]) => k)).size, 17, "and no two fields share a key");
+  assert.ok(all.every(([k]) => /^_yoast_wpseo_[a-z0-9_-]+$/.test(k)), "every key passes the helper's own check, which refuses anything else");
 });

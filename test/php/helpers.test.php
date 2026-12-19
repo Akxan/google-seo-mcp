@@ -58,5 +58,21 @@ check('items without attr use the fields bag', mfn_set_field($legacy, 'title', '
 
 check('builder data survives an encode/decode round trip', unserialize(base64_decode(mfn_encode($sections)), ['allowed_classes' => false]) === $sections);
 
+// --- seo_update: what it will and will not write ----------------------------------------------
+check('yoast key', h_is_yoast_key('_yoast_wpseo_title') && h_is_yoast_key('_yoast_wpseo_meta-robots-noindex') && h_is_yoast_key('_yoast_wpseo_opengraph-title'));
+check('other meta is not a yoast key', !h_is_yoast_key('_thumbnail_id') && !h_is_yoast_key('_wp_page_template') && !h_is_yoast_key('mfn-page-items'));
+check('a key that only starts like one is refused', !h_is_yoast_key('_yoast_wpseo_') && !h_is_yoast_key("_yoast_wpseo_title\n") && !h_is_yoast_key('_yoast_wpseo_Title') && !h_is_yoast_key(7));
+check('the featured image id may be read back, not written', h_is_readable_key('_thumbnail_id') && h_is_readable_key('_yoast_wpseo_title') && !h_is_readable_key('_edit_lock'));
+check('rebuild states', h_rebuild_ok('rebuilt') && h_rebuild_ok('created') && !h_rebuild_ok('error: no builder') && !h_rebuild_ok(''));
+$ok = ['_yoast_wpseo_title' => 'T', '_yoast_wpseo_metadesc' => ''];
+check('a normal update may run', h_seo_update_refusal(12, true, $ok, 0, []) === null);
+check('missing post', h_seo_update_refusal(12, false, $ok, 0, []) === 'post 12 not found' && h_seo_update_refusal(0, true, $ok, 0, []) === 'post 0 not found');
+check('empty update', h_seo_update_refusal(12, true, [], 0, []) === 'nothing to update');
+check('a foreign key refuses the whole update', h_seo_update_refusal(12, true, $ok + ['_wp_page_template' => 'x'], 0, []) === 'refusing to write meta key _wp_page_template');
+check('a non-string value is refused', h_seo_update_refusal(12, true, ['_yoast_wpseo_title' => ['a']], 0, []) === 'value of _yoast_wpseo_title must be a string');
+check('primary category the post is in', h_seo_update_refusal(12, true, $ok, 7, [3, 7]) === null);
+check('primary category the post is not in', h_seo_update_refusal(12, true, $ok, 9, [3, 7]) === 'Post 12 is not in category 9 (it is in 3, 7); assign the category first, Yoast ignores a primary category the post does not have.');
+check('primary category on a post with none', strpos((string) h_seo_update_refusal(12, true, $ok, 9, []), '(it is in none)') !== false);
+
 if ($failures) { fwrite(STDERR, "FAILED:\n  " . implode("\n  ", $failures) . "\n"); exit(1); }
 echo "ok {$checks} checks\n";

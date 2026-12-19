@@ -152,6 +152,36 @@ export function postMetaFrom(byKey: Map<string, string>) {
   return { yoast: { ...yoastFrom(byKey), primaryCategory: num(YOAST_KEYS.primaryCategory), robotsAdvanced: (byKey.get(YOAST_KEYS.robotsAdvanced) ?? "").split(",").map((s) => s.trim()).filter(Boolean), breadcrumbTitle: byKey.get(YOAST_KEYS.breadcrumbTitle) ?? "" }, featuredMediaId: num(THUMBNAIL_KEY) };
 }
 
+/** The fields wp_update_seo accepts, as the caller passes them. */
+export interface SeoFields {
+  seoTitle?: string; metaDescription?: string; focusKeyword?: string; canonical?: string; noindex?: boolean | null;
+  ogTitle?: string; ogDescription?: string; ogImage?: string; twitterTitle?: string; twitterDescription?: string; twitterImage?: string;
+  schemaPageType?: string; schemaArticleType?: string; cornerstone?: boolean; primaryCategory?: number | null;
+  breadcrumbTitle?: string; robotsAdvanced?: readonly string[];
+}
+
+/**
+ * The post meta an SEO update writes: [key, value] in the order the fields are documented, only for
+ * fields that were passed. An empty value means "delete the meta", which is how a field goes back to
+ * Yoast's default. Pure, for tests.
+ */
+export function seoMetaUpdates(a: SeoFields): [string, string][] {
+  const updates: [string, string][] = [];
+  if (a.seoTitle !== undefined) updates.push([YOAST_KEYS.seoTitle, a.seoTitle]);
+  if (a.metaDescription !== undefined) updates.push([YOAST_KEYS.metaDescription, a.metaDescription]);
+  if (a.focusKeyword !== undefined) updates.push([YOAST_KEYS.focusKeyword, a.focusKeyword]);
+  if (a.canonical !== undefined) updates.push([YOAST_KEYS.canonical, a.canonical]);
+  if (a.noindex !== undefined) updates.push([YOAST_KEYS.noindex, a.noindex === true ? "1" : a.noindex === false ? "2" : ""]);
+  for (const k of ["ogTitle", "ogDescription", "ogImage", "twitterTitle", "twitterDescription", "twitterImage", "schemaPageType", "schemaArticleType"] as const) {
+    if (a[k] !== undefined) updates.push([YOAST_KEYS[k], a[k] as string]);
+  }
+  if (a.cornerstone !== undefined) updates.push([YOAST_KEYS.cornerstone, a.cornerstone ? "1" : ""]);
+  if (a.primaryCategory !== undefined) updates.push([YOAST_KEYS.primaryCategory, a.primaryCategory === null ? "" : String(a.primaryCategory)]);
+  if (a.breadcrumbTitle !== undefined) updates.push([YOAST_KEYS.breadcrumbTitle, a.breadcrumbTitle]);
+  if (a.robotsAdvanced !== undefined) updates.push([YOAST_KEYS.robotsAdvanced, a.robotsAdvanced.join(",")]);
+  return updates;
+}
+
 /** Yoast meta plus the featured image id of one post, in a single WP-CLI call. */
 async function getPostMeta(site: WpSite, id: number) {
   const rows = await wpJson<{ meta_key: string; meta_value: string }[]>(site, [
@@ -515,31 +545,26 @@ export function registerWordPressTools(server: McpServer, sites: WpSite[]) {
         const changes = (["seoTitle", "metaDescription", "focusKeyword", "canonical", "noindex", "ogTitle", "ogDescription", "ogImage", "twitterTitle", "twitterDescription", "twitterImage", "schemaPageType", "schemaArticleType", "cornerstone", "primaryCategory", "breadcrumbTitle", "robotsAdvanced"] as const).filter((k) => a[k] !== undefined).map((k) => ({ field: k, from: cur[k], to: a[k] }));
         return { site: s.name, id: a.id, dryRun: true, changes };
       }
-      if (a.primaryCategory) {
-        const terms = await wpJson<number[]>(s, ["post", "term", "list", String(a.id), "category", "--field=term_id"]);
-        if (!(terms ?? []).map(Number).includes(a.primaryCategory)) throw new Error(`Post ${a.id} is not in category ${a.primaryCategory} (it is in ${(terms ?? []).join(", ") || "none"}); assign the category first, Yoast ignores a primary category the post does not have.`);
-      }
-      const updates: [string, string][] = [];
-      if (a.seoTitle !== undefined) updates.push([YOAST_KEYS.seoTitle, a.seoTitle]);
-      if (a.metaDescription !== undefined) updates.push([YOAST_KEYS.metaDescription, a.metaDescription]);
-      if (a.focusKeyword !== undefined) updates.push([YOAST_KEYS.focusKeyword, a.focusKeyword]);
-      if (a.canonical !== undefined) updates.push([YOAST_KEYS.canonical, a.canonical]);
-      if (a.noindex !== undefined) updates.push([YOAST_KEYS.noindex, a.noindex === true ? "1" : a.noindex === false ? "2" : ""]);
-      for (const k of ["ogTitle", "ogDescription", "ogImage", "twitterTitle", "twitterDescription", "twitterImage", "schemaPageType", "schemaArticleType"] as const) {
-        if (a[k] !== undefined) updates.push([YOAST_KEYS[k], a[k] as string]);
-      }
-      if (a.cornerstone !== undefined) updates.push([YOAST_KEYS.cornerstone, a.cornerstone ? "1" : ""]);
-      if (a.primaryCategory !== undefined) updates.push([YOAST_KEYS.primaryCategory, a.primaryCategory === null ? "" : String(a.primaryCategory)]);
-      if (a.breadcrumbTitle !== undefined) updates.push([YOAST_KEYS.breadcrumbTitle, a.breadcrumbTitle]);
-      if (a.robotsAdvanced !== undefined) updates.push([YOAST_KEYS.robotsAdvanced, a.robotsAdvanced.join(",")]);
+      const updates = seoMetaUpdates(a);
       if (!updates.length) throw new Error("Nothing to update: pass at least one SEO field.");
-      const remote = updates
-        .map(([k, v]) => (v === "" ? `(wp post meta delete ${a.id} ${shq(k)} || true)` : `wp post meta update ${a.id} ${shq(k)} ${shq(v)}`))
-        .join(" && ");
-      const r = await ssh(s, `cd ${shq(s.path)} && ${remote}`);
-      if (r.code !== 0) throw new Error(`meta update failed: ${(r.stderr || r.stdout).trim().slice(0, 1000)}`);
-      const indexable = await rebuildYoastIndexable(s, a.id);
-      const [meta, cachePurged] = await Promise.all([getPostMeta(s, a.id), purgeCache(s, a.id)]);
+      // One WordPress start-up for the whole update (the helper's seo_update): the category check, the
+      // writes, the Yoast indexable, the cache purge and the read-back. Values travel as JSON on stdin.
+      const res = await runHelper<{ indexable: string; cachePurged: string; meta?: Record<string, string> }>(s, "wp", "seo_update", [], JSON.stringify({
+        id: a.id,
+        set: Object.fromEntries(updates),
+        requireCategory: a.primaryCategory || undefined,
+        read: [...Object.values(YOAST_KEYS), THUMBNAIL_KEY],
+      }));
+      let { indexable, cachePurged } = res;
+      if (indexable !== "rebuilt" && indexable !== "created") {
+        // Yoast's builder refused this post: fall back to the full reindex, then purge again, since the
+        // purge above ran before the front end could have changed.
+        const why = indexable.replace(/^error: /, "").slice(0, 120);
+        await wp(s, ["yoast", "index", "--skip-confirmation"]);
+        indexable = `fallback full index (${why})`;
+        cachePurged = await purgeCache(s, a.id);
+      }
+      const meta = postMetaFrom(new Map(Object.entries(res.meta ?? {})));
       return { site: s.name, id: a.id, updated: updates.map(([k]) => k), indexable, cachePurged, yoast: meta.yoast };
     }),
   );

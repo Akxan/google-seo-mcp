@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.20.5] - 2026-12-19
+
+### Changed
+- `wp_update_seo` does its whole job in one WordPress start-up. It ran one `wp` command per field, then one to rebuild the Yoast indexable, one to purge the cache and one to read the result back, and every `wp` command boots WordPress. Measured on a shared host, same draft, same hour: a two-field edit went from about 8 s to about 2.3 s, a ten-field edit from 19.7 s to 2.0 s. The work moved into the PHP helper (`seo_update`): the primary-category check, the writes, the indexable, the purge and the read-back share one process, and the values travel as JSON on standard input instead of shell arguments. The reply has the same fields as before, and what ends up stored is the same text (checked with quotes, backslashes, `$`, backticks, HTML tags, accents, CJK and emoji against the previous version). A category the post is not in still refuses the whole update before anything is written. The helper refuses any meta key that is not one of Yoast's.
+- `crux_snapshot` and `crux_history` answer `hasData: false` with an explanation when the Chrome UX Report has no record for the target, instead of failing. Most small sites are not in that dataset, so this is a fact about the site, not a broken tool; the note says what to try next (the origin instead of the page, all devices instead of one class, or `pagespeed` for lab numbers). A missing or disabled API key is still an error.
+
+### Fixed
+- `wp_bulk_update_seo` dropped backslashes from titles and descriptions (WordPress strips slashes from the value it is handed; the value is now slashed first, as WP-CLI does).
+
 ## [0.20.4] - 2026-12-19
 
 ### Fixed
@@ -395,7 +404,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.4...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.5...HEAD
+[0.20.5]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.4...v0.20.5
 [0.20.4]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.3...v0.20.4
 [0.20.3]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.2...v0.20.3
 [0.20.2]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.1...v0.20.2

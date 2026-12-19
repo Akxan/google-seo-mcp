@@ -33,6 +33,23 @@ export function cruxRating(label: string, value: number | null): string | null {
   return value <= t[0] ? "good" : value <= t[1] ? "needs-improvement" : "poor";
 }
 
+/**
+ * What the CrUX tools return when the API has no record for the target. Most small sites are not in
+ * the Chrome UX Report at all, so this is an answer about the site, not a failure of the tool: it used
+ * to be thrown as an error, which read as "the tool is broken" and filled the failure log. Pure, for tests.
+ */
+export function cruxNoData(target: string, scope: "origin" | "url", formFactor: string) {
+  const narrower = formFactor === "ALL" ? "" : " A single device class needs more traffic than all devices together, so formFactor='ALL' may still have a record.";
+  return {
+    target,
+    formFactor,
+    hasData: false,
+    note: scope === "url"
+      ? `The Chrome UX Report has no record for this page: it only lists pages with enough real Chrome visits over 28 days. Try scope='origin' for the whole site.${narrower} For lab numbers on this page use pagespeed.`
+      : `The Chrome UX Report has no record for this origin: it only lists sites with enough real Chrome visits over 28 days, so a small or new site is not in it. That says nothing about how fast the site is.${narrower} For lab numbers use pagespeed.`,
+  };
+}
+
 function cruxKey(): string {
   const key = envValue("CRUX_API_KEY") ?? envValue("GOOGLE_API_KEY") ?? envValue("PAGESPEED_API_KEY");
   if (!key) throw new Error("No API key. Set CRUX_API_KEY (or reuse PAGESPEED_API_KEY) and enable 'Chrome UX Report API' on the GCP project: https://console.cloud.google.com/apis/library/chromeuxreport.googleapis.com");
@@ -439,7 +456,7 @@ export function registerAnalysisTools(server: McpServer) {
     {
       title: "Core Web Vitals field history (CrUX)",
       description:
-        "Real-user Core Web Vitals trend from the Chrome UX Report History API for an origin or URL: weekly p75 of LCP, INP, CLS, FCP, TTFB over the last ~25 weeks with the share of good / needs-improvement / poor for each week. Use crux_snapshot for the latest record and the LCP sub-part breakdown. Needs the 'Chrome UX Report API' enabled on the GCP project and a key in CRUX_API_KEY / GOOGLE_API_KEY / PAGESPEED_API_KEY. Returns 404 when the page has too little traffic for CrUX; try the origin instead.",
+        "Real-user Core Web Vitals trend from the Chrome UX Report History API for an origin or URL: weekly p75 of LCP, INP, CLS, FCP, TTFB over the last ~25 weeks with the share of good / needs-improvement / poor for each week. Use crux_snapshot for the latest record and the LCP sub-part breakdown. Needs the 'Chrome UX Report API' enabled on the GCP project and a key in CRUX_API_KEY / GOOGLE_API_KEY / PAGESPEED_API_KEY. A target with too little Chrome traffic returns hasData:false (not an error); try the origin.",
       inputSchema: { target: z.string().url().describe("Page URL or origin (https://example.com)."), scope: z.enum(["origin", "url"]).default("origin"), formFactor: z.enum(["PHONE", "DESKTOP", "TABLET", "ALL"]).default("PHONE").describe("Device class; ALL merges every device."), weeks: z.number().int().min(1).max(40).default(12) },
     },
     tool(async (a) => {
@@ -450,7 +467,8 @@ export function registerAnalysisTools(server: McpServer) {
       body.collectionPeriodCount = a.weeks; // without this the API returns its default of 25, so weeks > 25 was silently capped
       const res = await fetchWithTimeout("https://chromeuxreport.googleapis.com/v1/records:queryHistoryRecord", { method: "POST", headers: { "Content-Type": "application/json", "X-Goog-Api-Key": key }, body: JSON.stringify(body) }, 30_000);
       const data = (await res.json()) as { error?: { message?: string; status?: string }; record?: { collectionPeriods?: { lastDate: { year: number; month: number; day: number } }[]; metrics?: Record<string, { histogramTimeseries?: { start: number; end?: number; densities: (number | null)[] }[]; percentilesTimeseries?: { p75s: (number | null)[] } }> } };
-      if (!res.ok || data.error) throw new Error(`CrUX API: ${data.error?.message ?? `HTTP ${res.status}`}${data.error?.status === "NOT_FOUND" ? " (not enough Chrome traffic for this target; try scope=origin)" : ""}${/not been used|disabled/i.test(data.error?.message ?? "") ? " Hint: enable 'Chrome UX Report API' in the GCP project and allow it on the API key." : ""}`);
+      if (data.error?.status === "NOT_FOUND") return cruxNoData(String(body.origin ?? body.url), a.scope, a.formFactor);
+      if (!res.ok || data.error) throw new Error(`CrUX API: ${data.error?.message ?? `HTTP ${res.status}`}${/not been used|disabled/i.test(data.error?.message ?? "") ? " Hint: enable 'Chrome UX Report API' in the GCP project and allow it on the API key." : ""}`);
       const periods = (data.record?.collectionPeriods ?? []).map((p) => `${p.lastDate.year}-${String(p.lastDate.month).padStart(2, "0")}-${String(p.lastDate.day).padStart(2, "0")}`);
       const n = periods.length;
       const from = Math.max(0, n - a.weeks);
@@ -471,7 +489,7 @@ export function registerAnalysisTools(server: McpServer) {
     {
       title: "Latest Core Web Vitals + LCP breakdown (CrUX)",
       description:
-        "Latest 28-day real-user record from the Chrome UX Report for an origin or URL: p75 and good/needs-improvement/poor shares for LCP, INP, CLS, FCP, TTFB and round-trip time, plus the LCP sub-part breakdown (time to first byte, resource load delay, resource load duration, element render delay) that says WHY LCP is slow - slow server, image found too late, slow transfer or blocked rendering - with the dominant phase named. Also the LCP element type (image vs text) and the navigation mix (back/forward cache, prerender, reload). Use crux_history for the weekly trend. Needs the 'Chrome UX Report API' enabled and CRUX_API_KEY / GOOGLE_API_KEY / PAGESPEED_API_KEY; NOT_FOUND means too little traffic, so try scope=origin.",
+        "Latest 28-day real-user record from the Chrome UX Report for an origin or URL: p75 and good/needs-improvement/poor shares for LCP, INP, CLS, FCP, TTFB and round-trip time, plus the LCP sub-part breakdown (time to first byte, resource load delay, resource load duration, element render delay) that says WHY LCP is slow - slow server, image found too late, slow transfer or blocked rendering - with the dominant phase named. Also the LCP element type (image vs text) and the navigation mix (back/forward cache, prerender, reload). Use crux_history for the weekly trend. Needs the 'Chrome UX Report API' enabled and CRUX_API_KEY / GOOGLE_API_KEY / PAGESPEED_API_KEY; A target with too little traffic returns hasData:false (not an error); try scope=origin.",
       inputSchema: {
         target: z.string().url().describe("Page URL or origin (https://example.com)."),
         scope: z.enum(["origin", "url"]).default("origin").describe("'origin' = whole site (always has the most data), 'url' = that single page."),
@@ -493,7 +511,8 @@ export function registerAnalysisTools(server: McpServer) {
         urlNormalizationDetails?: { originalUrl?: string; normalizedUrl?: string };
         record?: { key?: Record<string, string>; metrics?: Record<string, { histogram?: { start?: number | string; end?: number | string; density?: number }[]; percentiles?: { p75?: number | string }; fractions?: Record<string, number> }>; collectionPeriod?: { firstDate?: { year: number; month: number; day: number }; lastDate?: { year: number; month: number; day: number } } };
       };
-      if (!res.ok || data.error) throw new Error(`CrUX API: ${data.error?.message ?? `HTTP ${res.status}`}${data.error?.status === "NOT_FOUND" ? " (not enough Chrome traffic for this target; try scope=origin)" : ""}${/not been used|disabled/i.test(data.error?.message ?? "") ? " Hint: enable 'Chrome UX Report API' in the GCP project and allow it on the API key." : ""}`);
+      if (data.error?.status === "NOT_FOUND") return cruxNoData(String(body.origin ?? body.url), a.scope, a.formFactor);
+      if (!res.ok || data.error) throw new Error(`CrUX API: ${data.error?.message ?? `HTTP ${res.status}`}${/not been used|disabled/i.test(data.error?.message ?? "") ? " Hint: enable 'Chrome UX Report API' in the GCP project and allow it on the API key." : ""}`);
       const m = data.record?.metrics ?? {};
       const p75 = (k: string): number | null => { const v = m[k]?.percentiles?.p75; return v == null ? null : Number(v); };
       const metric = (k: string) => {
