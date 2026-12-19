@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+- `deploy/nginx.conf.example` compresses event-stream responses. MCP answers are JSON inside `text/event-stream`, which nginx leaves uncompressed by default, so the tool list went out as 157 KB to every new conversation; it is 38 KB compressed. Progress notifications of long calls still arrive one at a time (nginx flushes the compressor after each chunk when `proxy_buffering` is off): measured before and after on a live instance.
+
 ## [0.21.4] - 2026-12-19
 
 ### Changed

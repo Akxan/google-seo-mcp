@@ -20,6 +20,11 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Authorization $http_authorization;
         proxy_buffering off;          # required for SSE streaming responses
+        # MCP answers are JSON inside an event stream, a type nginx does not compress by default: the tool list
+        # alone is about 157 KB for every new conversation, 38 KB compressed. With buffering off nginx flushes
+        # the compressor after every upstream chunk, so progress events still leave one at a time.
+        gzip on;
+        gzip_types application/json text/event-stream;
         proxy_read_timeout 600s;      # site_crawl / pagespeed stream progress notifications for minutes
         client_max_body_size 5m;
     }
