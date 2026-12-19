@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.21.5] - 2026-12-19
+
+### Fixed
+- `pagespeed` no longer spends its whole 150 s waiting on a run that Google never answers. Two of 182 production calls ended that way, and the same request sent again half a minute later took 14 s. The first attempt now gets 75 s (95% of runs finish in 35 s) and a silent one is sent again with the time that is left, so the total is unchanged; a result that needed the second request says so in `retried`. When neither attempt answers, the error says that, instead of suggesting a retry that has already happened.
+- The deploy workflow no longer reports a failure when the runner simply cannot reach the server. That happened 8 times in 9 days, each one a "Run failed" email, while the server itself was fine and (since 0.21.3) deployed the commit on its own. The rules moved from the workflow into `deploy/ci-trigger.sh`, with unit tests that run the script against a fake `ssh`: three attempts instead of seven (in 100 runs no deploy succeeded after the second); the update script failing on the server fails the job as before; SSH failing after it connected (key, host key, dropped session) fails it; a connection that never opens is a warning and a "not deployed from here" step when the repository variable `DEPLOY_SERVER_PULLS` is `true`, and a failure otherwise.
+
 ### Changed
 - `deploy/nginx.conf.example` compresses event-stream responses. MCP answers are JSON inside `text/event-stream`, which nginx leaves uncompressed by default, so the tool list went out as 157 KB to every new conversation; it is 38 KB compressed. Progress notifications of long calls still arrive one at a time (nginx flushes the compressor after each chunk when `proxy_buffering` is off): measured before and after on a live instance.
 
@@ -460,7 +466,8 @@ Code scanning (CodeQL) is now on for this repository. Its first run reported ten
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.4...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.5...HEAD
+[0.21.5]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.4...v0.21.5
 [0.21.4]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.3...v0.21.4
 [0.21.3]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.1...v0.21.2

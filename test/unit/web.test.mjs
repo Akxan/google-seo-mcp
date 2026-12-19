@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseRobots, robotsAllows, extractJsonLdTypes, sizesToPx, collectIcons, pickFavicon, parseLinkHeader, parseSitemapAlternates, extractFieldData, failedAuditsByCategory, topOpportunities, normalizeRobotsPath, robotsPathMatches, withCacheBuster, stripCacheBuster, cacheInfo, CACHE_BUST_PARAM, collectSitemapUrls, auditPage } from "../../dist/tools/web.js";
+import { parseRobots, robotsAllows, extractJsonLdTypes, sizesToPx, collectIcons, pickFavicon, parseLinkHeader, parseSitemapAlternates, extractFieldData, failedAuditsByCategory, topOpportunities, normalizeRobotsPath, robotsPathMatches, withCacheBuster, stripCacheBuster, cacheInfo, CACHE_BUST_PARAM, collectSitemapUrls, auditPage, psiAttempts, PSI_FIRST_MS, PSI_TOTAL_MS } from "../../dist/tools/web.js";
 import http from "node:http";
 import * as cheerio from "cheerio";
 import { normalizeUrl, cleanUrl } from "../../dist/tools/crawl.js";
@@ -446,4 +446,78 @@ test("cruxNoData is an answer about the site, not an error", () => {
   const page = cruxNoData("https://example.com/a/", "url", "ALL");
   assert.match(page.note, /scope='origin'/, "a page without data may still have an origin record");
   assert.doesNotMatch(page.note, /formFactor='ALL'/, "already asking for all devices");
+});
+
+/** A fake PageSpeed request: each call takes the next scripted outcome and moves the fake clock by how long it "ran". */
+function psiScript(outcomes) {
+  const calls = [];
+  let clock = 0;
+  const attempt = async (timeoutMs) => {
+    const step = outcomes[calls.length];
+    calls.push(timeoutMs);
+    clock += step.took ?? timeoutMs;
+    if (step.error) throw new Error(step.error);
+    return step.data;
+  };
+  return { attempt, calls, now: () => clock };
+}
+const PSI_SILENT = "Timed out after 75 s fetching https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=https%3A%2F%2Fexample.com%2F";
+
+test("psiAttempts: a run that answers is one request with the short first timeout", async () => {
+  const s = psiScript([{ data: "report", took: 16_000 }]);
+  assert.deepEqual(await psiAttempts(s.attempt, { now: s.now }), { data: "report" });
+  assert.deepEqual(s.calls, [PSI_FIRST_MS]);
+  assert.ok(PSI_FIRST_MS < PSI_TOTAL_MS);
+});
+
+test("psiAttempts: a run that never answers is sent again, and both attempts fit in the old single timeout", async () => {
+  const s = psiScript([{ error: PSI_SILENT }, { data: "report", took: 14_000 }]);
+  const r = await psiAttempts(s.attempt, { now: s.now });
+  assert.equal(r.data, "report");
+  assert.match(r.retried, /no answer in 75 s/);
+  assert.deepEqual(s.calls, [PSI_FIRST_MS, PSI_TOTAL_MS - PSI_FIRST_MS]);
+  assert.equal(s.calls[0] + s.calls[1], PSI_TOTAL_MS);
+});
+
+test("psiAttempts: two silent attempts end in one error that says so and still reads as a timeout", async () => {
+  const s = psiScript([{ error: PSI_SILENT }, { error: PSI_SILENT }]);
+  await assert.rejects(psiAttempts(s.attempt, { now: s.now }), (err) => {
+    assert.match(err.message, /^Timed out after/);
+    assert.match(err.message, /No answer on either attempt \(75 s, then 75 s\)/);
+    assert.match(err.message, /Try again in a few minutes/);
+    return true;
+  });
+  assert.equal(s.calls.length, 2);
+});
+
+test("psiAttempts: a passing Lighthouse failure is retried with all the time that is left", async () => {
+  const s = psiScript([{ error: "PageSpeed API: Lighthouse returned error: NO_FCP", took: 40_000 }, { data: "report", took: 20_000 }]);
+  const r = await psiAttempts(s.attempt, { now: s.now });
+  assert.equal(r.data, "report");
+  assert.match(r.retried, /failed inside Lighthouse/);
+  assert.deepEqual(s.calls, [PSI_FIRST_MS, PSI_TOTAL_MS - 40_000]);
+});
+
+test("psiAttempts: the same Lighthouse failure twice explains the likely cause; a server error is retried too", async () => {
+  const twice = psiScript([{ error: "PageSpeed API: Lighthouse returned error: NO_FCP", took: 30_000 }, { error: "PageSpeed API: Lighthouse returned error: NO_FCP", took: 30_000 }]);
+  await assert.rejects(psiAttempts(twice.attempt, { now: twice.now }), /Failed twice: the page probably never becomes idle/);
+  const flaky = psiScript([{ error: "PageSpeed API: HTTP 503", took: 2_000 }, { data: "report", took: 20_000 }]);
+  assert.equal((await psiAttempts(flaky.attempt, { now: flaky.now })).data, "report");
+  // Lighthouse failed first, then silence: the old hint, not the "no answer on either attempt" one.
+  const mixed = psiScript([{ error: "PageSpeed API: Something went wrong", took: 30_000 }, { error: PSI_SILENT }]);
+  await assert.rejects(psiAttempts(mixed.attempt, { now: mixed.now }), /calling again often returns at once/);
+});
+
+test("psiAttempts: errors that a second request cannot fix are thrown at once", async () => {
+  for (const error of ["PageSpeed API: Quota exceeded for quota metric 'Queries'", "PageSpeed API: HTTP 400", "PageSpeed API: API key not valid. Please pass a valid API key."]) {
+    const s = psiScript([{ error, took: 500 }]);
+    await assert.rejects(psiAttempts(s.attempt, { now: s.now }), (err) => err.message === error);
+    assert.equal(s.calls.length, 1);
+  }
+});
+
+test("psiAttempts: the second attempt never gets less than total minus first, even if the first overran", async () => {
+  const s = psiScript([{ error: PSI_SILENT, took: 80_000 }, { data: "report", took: 1_000 }]);
+  await psiAttempts(s.attempt, { now: s.now });
+  assert.deepEqual(s.calls, [PSI_FIRST_MS, PSI_TOTAL_MS - PSI_FIRST_MS]);
 });

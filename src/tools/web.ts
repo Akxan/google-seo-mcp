@@ -676,6 +676,56 @@ export function failedAuditsByCategory(lh: PsiResponse["lighthouseResult"], max 
  * have details.type "table" or "checklist", not "opportunity": filtering on that type silently dropped the largest items.
  * Pure: exported for tests.
  */
+/** Ceiling for one PageSpeed run, both attempts together: what a single attempt used to be allowed. */
+export const PSI_TOTAL_MS = 150_000;
+/**
+ * How long the first attempt may take. Of 182 production calls the median took 16 s, 95% under 35 s and one between
+ * 60 and 90 s; two never answered in 150 s, and the same request sent again half a minute later took 14 s. So a run
+ * that is silent after 75 s is given up and sent again, instead of spending the whole budget waiting on it.
+ */
+export const PSI_FIRST_MS = 75_000;
+const PSI_NO_ANSWER = /abort|timed out/i;
+const PSI_TRANSIENT = /Lighthouse returned error|Something went wrong|HTTP 5\d\d/;
+
+/**
+ * One PageSpeed run with its single retry. `attempt` sends the request with the timeout it is given. A run that
+ * gets no answer, or fails the way Lighthouse fails in passing, is sent once more with whatever is left of the
+ * total; any other error (bad URL, quota, key) is thrown as it is. `retried` says why a second request was needed.
+ */
+export async function psiAttempts<T>(
+  attempt: (timeoutMs: number) => Promise<T>,
+  opts: { firstMs?: number; totalMs?: number; now?: () => number } = {},
+): Promise<{ data: T; retried?: string }> {
+  const firstMs = opts.firstMs ?? PSI_FIRST_MS;
+  const totalMs = opts.totalMs ?? PSI_TOTAL_MS;
+  const now = opts.now ?? Date.now;
+  const secs = (ms: number) => Math.round(ms / 1000);
+  const started = now();
+  try {
+    return { data: await attempt(firstMs) };
+  } catch (err) {
+    const first = (err as Error).message;
+    const silent = PSI_NO_ANSWER.test(first);
+    if (!silent && !PSI_TRANSIENT.test(first)) throw err;
+    // What is left of the total. An early Lighthouse error leaves more than half; the floor covers a first attempt that overran its timeout.
+    const secondMs = Math.max(totalMs - (now() - started), totalMs - firstMs);
+    try {
+      const data = await attempt(secondMs);
+      return { data, retried: silent ? `The first request got no answer in ${secs(firstMs)} s; this is the second.` : "The first request failed inside Lighthouse; this is the second." };
+    } catch (again) {
+      const m = (again as Error).message;
+      // The troubleshooting used to sit in the tool description, paid for on every turn; it belongs here.
+      if (/Lighthouse returned error/.test(m)) throw new Error(`${m}. Failed twice: the page probably never becomes idle (endless animations or scripts), so PageSpeed cannot audit it.`);
+      if (PSI_NO_ANSWER.test(m)) {
+        throw new Error(silent
+          ? `${m}. No answer on either attempt (${secs(firstMs)} s, then ${secs(secondMs)} s): PageSpeed is not returning this run right now. Try again in a few minutes.`
+          : `${m}. Google caches recent runs for a short while: calling again often returns at once.`);
+      }
+      throw again;
+    }
+  }
+}
+
 export function topOpportunities(lh: PsiResponse["lighthouseResult"], max = 8) {
   const rows = [];
   for (const x of Object.values(lh?.audits ?? {})) {
@@ -737,30 +787,14 @@ export function registerWebTools(server: McpServer) {
         // The key goes in a header, not the query string: the URL is what error messages and logs show.
         const psiKey = envValue("PAGESPEED_API_KEY");
         const psiHeaders: Record<string, string> = psiKey ? { "X-Goog-Api-Key": psiKey } : {};
-        const fetchOnce = async () => {
+        const fetchOnce = async (timeoutMs: number) => {
           // Lighthouse JSON carries base64 screenshots: allow more than the 15 MB page default from this fixed Google host.
-          const res = await fetchWithTimeout(`https://www.googleapis.com/pagespeedonline/v5/runPagespeed?${params}`, { headers: psiHeaders }, 150_000, { maxBytes: 50 * 1024 * 1024 });
+          const res = await fetchWithTimeout(`https://www.googleapis.com/pagespeedonline/v5/runPagespeed?${params}`, { headers: psiHeaders }, timeoutMs, { maxBytes: 50 * 1024 * 1024 });
           const data = (await res.json()) as PsiResponse;
           if (!res.ok || data.error) throw new Error(`PageSpeed API: ${data.error?.message ?? `HTTP ${res.status}`}`);
           return data;
         };
-        let data: PsiResponse;
-        try {
-          data = await fetchOnce();
-        } catch (err) {
-          const first = (err as Error).message;
-          if (/abort|timed out/i.test(first)) throw new Error(`${first}. Google caches recent runs for a short while: calling again often returns at once.`);
-          if (!/Lighthouse returned error|Something went wrong|HTTP 5\d\d/.test(first)) throw err;
-          try {
-            data = await fetchOnce(); // one retry for transient Lighthouse failures
-          } catch (again) {
-            const m = (again as Error).message;
-            // The troubleshooting used to sit in the tool description, paid for on every turn; it belongs here.
-            if (/Lighthouse returned error/.test(m)) throw new Error(`${m}. Failed twice: the page probably never becomes idle (endless animations or scripts), so PageSpeed cannot audit it.`);
-            if (/abort|timed out/i.test(m)) throw new Error(`${m}. Google caches recent runs for a short while: calling again often returns at once.`);
-            throw again;
-          }
-        }
+        const { data, retried } = await psiAttempts(fetchOnce);
         const lh = data.lighthouseResult;
         const audits = lh?.audits ?? {};
         const num = (id: string) => audits[id]?.numericValue;
@@ -788,6 +822,7 @@ export function registerWebTools(server: McpServer) {
         }
         return {
           strategy,
+          retried,
           screenshot,
           scores: Object.fromEntries(Object.entries(lh?.categories ?? {}).map(([k, v]) => [k, v.score == null ? null : Math.round(v.score * 100)])),
           lab: { lcpMs: Math.round(num("largest-contentful-paint") ?? -1), cls: round(num("cumulative-layout-shift"), 3), tbtMs: Math.round(num("total-blocking-time") ?? -1), fcpMs: Math.round(num("first-contentful-paint") ?? -1), speedIndexMs: Math.round(num("speed-index") ?? -1) },

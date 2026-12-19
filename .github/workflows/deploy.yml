@@ -51,28 +51,23 @@ jobs:
           printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
       - name: Trigger self-update on the server
+        id: trigger
         if: steps.docs.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
-        # Runner-to-server SSH sometimes times out before reaching sshd (nothing in the server's sshd or fail2ban logs).
-        # Seen twice on 2026-12-11 and three times on 2026-12-18, when two whole runs of three quick attempts failed and
-        # a re-run a quarter of an hour later went through: the gaps last minutes, so the waits grow (about 12 minutes of
-        # trying in all). Retry only ssh's own failure (exit 255); any other code is the deploy script failing.
-        # When every attempt fails the job is red, but the commit is not stranded if the server runs
-        # deploy/vps-auto-pull.sh from cron: it sees that the tests passed and updates itself a few minutes later.
-        # Each failure also says whether port 443 on the same address answers, to tell a filtered SSH port from
-        # a route that is down altogether.
+        # deploy/ci-trigger.sh holds the rules (and has unit tests): three SSH attempts; the update script failing
+        # on the server fails this job; a runner that cannot open a connection at all fails it too, unless the
+        # repository variable DEPLOY_SERVER_PULLS is "true", which says the server runs deploy/vps-auto-pull.sh
+        # from cron and deploys the commit by itself. Then the job stays green and the next step says what happened.
+        env:
+          SSH_TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+          PROBE_HOST: ${{ secrets.VPS_HOST }}
+          SERVER_PULLS: ${{ vars.DEPLOY_SERVER_PULLS }}
+        run: SSH_KEY="$HOME/.ssh/deploy_key" bash deploy/ci-trigger.sh
+      - name: Not deployed from here (the server pulls this commit itself)
+        if: steps.trigger.outputs.handoff == 'true'
         run: |
-          waits=(20 40 60 90 120 180)
-          attempts=$(( ${#waits[@]} + 1 ))
-          for attempt in $(seq 1 "$attempts"); do
-            ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 \
-              "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" deploy && exit 0
-            status=$?
-            [ "$status" -ne 255 ] && exit "$status"
-            [ "$attempt" -eq "$attempts" ] && break
-            wait="${waits[$((attempt - 1))]}"
-            if timeout 10 bash -c 'exec 3<>"/dev/tcp/$0/443"' "${{ secrets.VPS_HOST }}" 2>/dev/null; then web="port 443 answers"; else web="port 443 does not answer either"; fi
-            echo "::warning::SSH to the server failed (attempt $attempt of $attempts; $web); retrying in $wait s"
-            sleep "$wait"
-          done
-          echo "::error::SSH never reached the server. A server that runs deploy/vps-auto-pull.sh from cron picks this commit up by itself within about ten minutes; otherwise re-run this job."
-          exit 255
+          {
+            echo "### Not deployed by this job"
+            echo "The runner could not open a connection to the server, so nothing was deployed from here."
+            echo "The server's cron job (\`deploy/vps-auto-pull.sh\`) deploys this commit a few minutes after the tests pass."
+            echo "To confirm, compare \`.git/deployed-sha\` on the server with \`${GITHUB_SHA:0:7}\`."
+          } >> "$GITHUB_STEP_SUMMARY"
