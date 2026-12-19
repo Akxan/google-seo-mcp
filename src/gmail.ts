@@ -88,7 +88,7 @@ export function htmlToText(html: string): string {
   let s = html;
   for (let prev = ""; prev !== s; ) {
     prev = s;
-    s = s.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|head|title)\b[\s\S]*?<\/\1>/gi, "");
+    s = s.replace(/<!--[\s\S]*?-->|<(script|style|head|title)\b[\s\S]*?<\/\1>/gi, "");
   }
   s = s
     .replace(/<br\s*\/?>/gi, "\n")
