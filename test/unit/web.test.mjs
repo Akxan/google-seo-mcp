@@ -256,6 +256,12 @@ test("parseSitemapAlternates reads xhtml:link hreflang entries of one <url> bloc
   assert.deepEqual(parseSitemapAlternates("<loc>https://example.com/</loc>"), []);
 });
 
+test("parseSitemapAlternates decodes each XML entity once", () => {
+  // "&amp;lt;" is the text "&lt;": decoding &amp; first would unescape it a second time into "<".
+  const block = `<xhtml:link rel="alternate" hreflang="en" href="https://example.com/?q=a&amp;lt;b&amp;amp;c&amp;x=1"/>`;
+  assert.deepEqual(parseSitemapAlternates(block), [{ hreflang: "en", href: "https://example.com/?q=a&lt;b&amp;c&x=1" }]);
+});
+
 test("extractFieldData scales CLS back from CrUX's integer form and reads every metric", () => {
   const exp = {
     overall_category: "AVERAGE",

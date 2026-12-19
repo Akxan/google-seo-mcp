@@ -41,6 +41,16 @@ test("htmlToText keeps the text, turns block tags into newlines and decodes enti
   assert.equal(htmlToText("<p>a</p>\n\n\n\n<p>b</p>"), "a\n\nb");
 });
 
+test("htmlToText strips markup that only appears once an inner tag has been removed", () => {
+  // One pass over this leaves a fresh <script> element behind, and its code would read as the mail's text.
+  assert.equal(htmlToText("<p>before</p><scr<script>x</script>ipt>steal()</script><p>after</p>"), "before\nafter");
+  assert.equal(htmlToText("a<!-<!-- x -->- hidden -->b"), "ab");
+  // However the pieces are nested, nothing that still looks like a tag comes out.
+  assert.doesNotMatch(htmlToText("<<b>b>bold<</b>/b> <i<i>>text<sc<style>a</style>ript>"), /<[^>]+>/);
+  // Escaped markup is text the sender typed: it is decoded, not treated as a tag.
+  assert.equal(htmlToText("<p>use &lt;b&gt; for bold</p>"), "use <b> for bold");
+});
+
 test("auditSummary keeps identifiers and counts, never content", () => {
   const s = auditSummary({ site: "blog", id: 515, title: "SECRET TITLE", content: "x".repeat(500), dryRun: true, files: [{ path: "a.js", content: "…" }, { path: "b.png" }], urls: ["https://a/", "https://b/"], edits: [{ find: "x", replace: "y" }], ids: [1, 2] });
   assert.deepEqual(s, { site: "blog", id: 515, dryRun: true, files: ["a.js", "b.png"], urls: ["https://a/", "https://b/"], edits: "[1]", ids: [1, 2] });

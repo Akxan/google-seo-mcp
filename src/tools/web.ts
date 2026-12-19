@@ -198,8 +198,9 @@ export function parseLinkHeader(header: string | null | undefined): { url: strin
   return out;
 }
 
+/** XML entity decoding. `&amp;` goes last: decoded first, "&amp;lt;" (the text "&lt;") would be unescaped a second time into "<". */
 function decodeXml(s: string) {
-  return s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  return s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
 }
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {

@@ -71,7 +71,7 @@ sync("README.md", (s) => {
   s = s.replace(/\(\d+ definitions/g, `(${total} definitions`);
   s = syncTokens(s);
   for (const [label, set] of Object.entries(groupLabels)) {
-    const re = new RegExp(`\\| ${label.replace(/[*&]/g, "\\$&")} \\(\\d+(, optional)?\\) \\|`);
+    const re = new RegExp(`\\| ${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(\\d+(, optional)?\\) \\|`);
     s = s.replace(re, (m, opt) => `| ${label} (${counts[set] ?? 0}${opt ?? ""}) |`);
   }
   return s.replace(/Node\.js ≥ [\d.]+, TypeScript \d+/, `Node.js ≥ ${nodeMin}, TypeScript ${tsMajor}`);

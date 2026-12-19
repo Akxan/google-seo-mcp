@@ -68,7 +68,9 @@ async function main() {
       const err = u.searchParams.get("error");
       const c = u.searchParams.get("code");
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(err ? `<h2>授权失败: ${err}</h2>` : "<h2>授权成功，可以关闭此页面。</h2>");
+      // `error` comes straight from the query string: anything able to make this browser open the callback URL chooses it.
+      const shown = (err ?? "").replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+      res.end(err ? `<h2>授权失败: ${shown}</h2>` : "<h2>授权成功，可以关闭此页面。</h2>");
       server.close();
       if (err || !c) reject(new Error(err ?? "no code")); else resolve(c);
     });

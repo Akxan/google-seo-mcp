@@ -4,6 +4,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+# Nothing here writes to the repository: the token only has to read the code. Deploying uses its own SSH key.
+permissions:
+  contents: read
 concurrency:
   group: deploy-vps-${{ github.ref }}
   cancel-in-progress: false

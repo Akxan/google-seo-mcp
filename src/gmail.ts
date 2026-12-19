@@ -83,14 +83,23 @@ const ENTITIES: Record<string, string> = {
 
 /** Turn an HTML mail body into readable plain text (block tags become newlines, markup and entities go). Pure, for tests. */
 export function htmlToText(html: string): string {
-  return html
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style|head|title)\b[\s\S]*?<\/\1>/gi, "")
+  // Removals run until nothing more matches: one pass over "<scr<script></script>ipt>" leaves a fresh
+  // "<script>" behind, and what was inside it would then come out as if it were the mail's text.
+  let s = html;
+  for (let prev = ""; prev !== s; ) {
+    prev = s;
+    s = s.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|head|title)\b[\s\S]*?<\/\1>/gi, "");
+  }
+  s = s
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|tr|li|h[1-6]|blockquote|section|article|table)>/gi, "\n")
     .replace(/<li\b[^>]*>/gi, "- ")
-    .replace(/<\/(td|th)>/gi, "\t")
-    .replace(/<[^>]+>/g, "")
+    .replace(/<\/(td|th)>/gi, "\t");
+  for (let prev = ""; prev !== s; ) {
+    prev = s;
+    s = s.replace(/<[^>]+>/g, "");
+  }
+  return s
     .replace(/&#x([0-9a-f]+);/gi, (_m, h: string) => String.fromCodePoint(parseInt(h, 16)))
     .replace(/&#(\d+);/g, (_m, d: string) => String.fromCodePoint(Number(d)))
     .replace(/&([a-zA-Z]+);/g, (m, name: string) => ENTITIES[name] ?? ENTITIES[name.toLowerCase()] ?? m)

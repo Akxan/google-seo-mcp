@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-19
+
+### Security
+Code scanning (CodeQL) is now on for this repository. Its first run reported ten findings: the eight below were fixed, two were closed as not applicable (a build script that reads the project's own pages, and a deliberately slow regular expression in a test of the timeout guard). None of them exposed credentials or allowed a write.
+- `gmail_get_message`: when a mail has only an HTML body, tags are removed until nothing more matches. A single pass could be defeated by nesting (`<scr<script></script>ipt>`): the contents of a script, style or comment block then came out as if they were the text of the message. Nothing is ever executed, but that text is what the model reads as the mail.
+- `npm run auth`: the local callback page escapes the `error` value it shows. It was written into the page as received, so a crafted callback link opened during the minute the authorization listener is up could run script on that localhost page.
+- Sitemap parsing (`sitemap_check`, `hreflang_check`, the Search Console sitemap tools) decodes each XML entity once. `&amp;lt;` in a URL became `<` instead of the text `&lt;`.
+- The CI and deploy workflow declares `permissions: contents: read` for its token. It never needed more: deploying uses its own SSH key.
+- The docs sync script escapes every regular-expression character in a group label, not only parentheses.
+
 ## [0.21.1] - 2026-12-19
 
 ### Added
@@ -427,7 +437,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.2...HEAD
+[0.21.2]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.5...v0.21.0
 [0.20.5]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.4...v0.20.5
