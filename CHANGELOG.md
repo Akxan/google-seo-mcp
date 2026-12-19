@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.21.4] - 2026-12-19
+
+### Changed
+- The Google clients come from one package per API (`@googleapis/searchconsole`, `@googleapis/analyticsdata`, `@googleapis/analyticsadmin`, `@googleapis/gmail`) instead of the `googleapis` bundle of every Google API. The bundle was 240 MB unpacked, three quarters of the image's dependencies, and loading it took 0.48 s of a 0.5 s start, for four APIs. Installed dependencies shrink by about 230 MB (the Docker image goes from 651 MB to about 420 MB) and the server starts in about 0.17 s. Nothing changes for callers: same API versions, same 90-second timeout, same retry rule (reads and read-only queries twice on 429, 5xx and connection resets; writes never replayed). Tests now send real requests through each client to a local server to hold that rule.
+
 ## [0.21.3] - 2026-12-19
 
 ### Added
@@ -452,7 +457,8 @@ Code scanning (CodeQL) is now on for this repository. Its first run reported ten
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.3...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.4...HEAD
+[0.21.4]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.3...v0.21.4
 [0.21.3]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.0...v0.21.1

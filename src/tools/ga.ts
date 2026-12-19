@@ -1,8 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { analyticsdata_v1beta } from "googleapis";
-import { analyticsAdmin, analyticsData, getAuth } from "../google.js";
-import { google } from "googleapis";
+import type { analyticsdata_v1beta } from "@googleapis/analyticsdata";
+import { analyticsAdmin, analyticsAdminAlpha, analyticsData, getAuth } from "../google.js";
 import { resolveDate, round, toNumber, tool } from "../util.js";
 import { AI_SCOPE_FROM, normalizePath, query as gscQuery } from "./gsc.js";
 
@@ -815,7 +814,7 @@ export function registerAnalyticsTools(server: McpServer) {
     tool(async (args) => {
       const name = propertyName(args.propertyId);
       const admin = analyticsAdmin();
-      const alpha = google.analyticsadmin({ version: "v1alpha", auth: getAuth() });
+      const alpha = analyticsAdminAlpha();
       const want = new Set(args.sections);
       const out: Record<string, unknown> = { property: name };
       const tasks: Promise<void>[] = [];

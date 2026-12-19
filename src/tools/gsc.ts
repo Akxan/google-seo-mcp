@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { searchconsole_v1 } from "googleapis";
+import type { searchconsole_v1 } from "@googleapis/searchconsole";
 import { searchConsole } from "../google.js";
 import { resolveDate, round, tool, heartbeat } from "../util.js";
 import { isQuestion } from "../text.js";

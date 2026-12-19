@@ -4,7 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { GoogleAuth, JWT, OAuth2Client, UserRefreshClient } from "google-auth-library";
-import { google } from "googleapis";
+// One small package per API, not the `googleapis` bundle of every Google API: that one was 240 MB on disk
+// (three quarters of the image's node_modules) and took 0.48 s of a 0.5 s start to load, for four APIs.
+import { analyticsadmin } from "@googleapis/analyticsadmin";
+import { analyticsdata } from "@googleapis/analyticsdata";
+import { searchconsole } from "@googleapis/searchconsole";
 
 // Read-only queries that Google sends as POST: safe to retry. Writes (creating a key event, a custom
 // dimension) are not on the list, so a timeout after the server already applied one is never replayed.
@@ -24,7 +28,8 @@ export function shouldRetryGoogle(err: { code?: string; response?: { status?: nu
 
 // Every Google API call had no timeout (a stuck connection held a tool call until the client gave up)
 // and a 429 or 503 from Search Console or GA4 failed the whole tool on the first try.
-google.options({ timeout: 90_000, retryConfig: { retry: 2, retryDelay: 1000, shouldRetry: shouldRetryGoogle as never } });
+// Every client is built with these: the per-API packages share no global to set them on once.
+export const GOOGLE_API_OPTIONS = { timeout: 90_000, retryConfig: { retry: 2, retryDelay: 1000, shouldRetry: shouldRetryGoogle as never } };
 
 export const SCOPES = [
   "https://www.googleapis.com/auth/webmasters",
@@ -155,15 +160,20 @@ export function getAuth(): GoogleAuth {
 }
 
 export function searchConsole() {
-  return google.searchconsole({ version: "v1", auth: getAuth() });
+  return searchconsole({ version: "v1", auth: getAuth(), ...GOOGLE_API_OPTIONS });
 }
 
 export function analyticsData() {
-  return google.analyticsdata({ version: "v1beta", auth: getAuth() });
+  return analyticsdata({ version: "v1beta", auth: getAuth(), ...GOOGLE_API_OPTIONS });
 }
 
 export function analyticsAdmin() {
-  return google.analyticsadmin({ version: "v1beta", auth: getAuth() });
+  return analyticsadmin({ version: "v1beta", auth: getAuth(), ...GOOGLE_API_OPTIONS });
+}
+
+/** The alpha Admin API: audiences and enhanced-measurement settings exist only there. */
+export function analyticsAdminAlpha() {
+  return analyticsadmin({ version: "v1alpha", auth: getAuth(), ...GOOGLE_API_OPTIONS });
 }
 
 /** Describe which credential source is active, for diagnostics. */
