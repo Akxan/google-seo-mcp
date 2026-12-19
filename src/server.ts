@@ -17,6 +17,7 @@ import { registerGitHubTools } from "./tools/github.js";
 import { registerGmailTools } from "./tools/gmail.js";
 import { registerBingTools } from "./tools/bing.js";
 import { formatError, tool, type ToolExtra } from "./util.js";
+import { redactUrlSecrets } from "./net.js";
 
 import { createRequire } from "node:module";
 const pkg = createRequire(import.meta.url)("../package.json") as { version: string };
@@ -76,15 +77,48 @@ function appendAuditLine(file: string, line: string) {
   } catch (e) { console.error(`audit log: ${(e as Error).message}`); }
 }
 
-/** Identifiers worth keeping in the write-audit log; content fields (title, content, jsonld, edits…) never appear. */
+/** Identifiers worth keeping in the write-audit log; content fields (title, content, jsonld, edits…) never appear. `args` is the one free-form field (a raw WP-CLI command): auditCommand() cuts it down. */
 const AUDIT_KEYS = new Set(["site", "args", "id", "postId", "ids", "repo", "branch", "path", "paths", "url", "urls", "siteUrl", "feedpath", "sitemapUrl", "sitemap", "messageId", "filename", "termId", "taxonomy", "mediaId", "from", "to", "status", "date", "revisionId", "featuredMediaId", "dryRun", "createBranch", "convert"]);
+/** The longest text the log keeps for one value: enough to tell which command, post or file, too short to hold a page. */
+const AUDIT_MAX_CHARS = 120;
+/** A string as the log keeps it: credentials in a URL's query string blanked, then cut to length. */
+const auditText = (s: string): string => {
+  const t = redactUrlSecrets(s);
+  return t.length > AUDIT_MAX_CHARS ? t.slice(0, AUDIT_MAX_CHARS - 1) + "…" : t;
+};
+/** Names of options and settings whose value is a credential. `--meta_key` and `--keys` name custom fields, not secrets. */
+const isSecretName = (name: string): boolean => /pass|secret|token|key/i.test(name) && !/^(meta_keys?|keys)$/i.test(name);
+
+/**
+ * A raw command line (the `args` of wp_run) as the log may keep it. Until 0.21.6 every token went in whole: the
+ * PHP source of a `wp eval` (860 characters of it in one line of the production log, page text included) and any
+ * password passed as an argument. Now each token is cut to 120 characters, and the value of anything named like
+ * a credential is dropped: `--user_pass=…`, and the token that follows a bare name, as in
+ * `option update my_api_key …` or `config set AUTH_KEY …`. The first two tokens are the command itself
+ * (`user application-password`), never a name. Pure, for tests.
+ */
+export function auditCommand(tokens: unknown[]): unknown[] {
+  let dropNext = false;
+  return tokens.slice(0, 20).map((t, i) => {
+    if (typeof t !== "string") { dropNext = false; return t; }
+    const isFlag = t.startsWith("-");
+    if (dropNext && !isFlag) { dropNext = false; return "…"; }
+    dropNext = false;
+    const assigned = /^(--[\w-]+)=/.exec(t);
+    if (assigned) return isSecretName(assigned[1].slice(2)) ? `${assigned[1]}=…` : auditText(t);
+    if (isFlag) dropNext = /^--[\w-]+$/.test(t) && isSecretName(t.slice(2));
+    else dropNext = i >= 2 && /^[\w.:-]{1,80}$/.test(t) && isSecretName(t);
+    return auditText(t);
+  });
+}
+
 export function auditSummary(args: unknown): Record<string, unknown> {
   if (!args || typeof args !== "object") return {};
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(args as Record<string, unknown>)) {
     if (k === "files" && Array.isArray(v)) { out.files = v.map((f) => (f && typeof f === "object" ? String((f as { path?: unknown }).path ?? "?") : "?")).slice(0, 50); continue; }
     if (Array.isArray(v)) {
-      if (AUDIT_KEYS.has(k) && v.every((x) => typeof x !== "object")) out[k] = v.slice(0, 20);
+      if (AUDIT_KEYS.has(k) && v.every((x) => typeof x !== "object")) out[k] = k === "args" ? auditCommand(v) : v.slice(0, 20).map((x) => (typeof x === "string" ? auditText(x) : x));
       else {
         // Arrays of objects (bulk items, edits): keep only their ids so bulk writes stay traceable.
         const ids = v.map((x) => (x && typeof x === "object" ? (x as { id?: unknown; postId?: unknown }).id ?? (x as { postId?: unknown }).postId : undefined)).filter((x) => typeof x === "number" || typeof x === "string");
@@ -93,7 +127,7 @@ export function auditSummary(args: unknown): Record<string, unknown> {
       continue;
     }
     if (!AUDIT_KEYS.has(k)) continue;
-    if (typeof v === "string") out[k] = v.length > 120 ? v.slice(0, 117) + "…" : v;
+    if (typeof v === "string") out[k] = auditText(v);
     else if (typeof v === "number" || typeof v === "boolean") out[k] = v;
   }
   return out;

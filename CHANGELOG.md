@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.21.6] - 2026-12-19
+
+### Security
+- The audit log kept raw `wp_run` commands whole, against its own promise to hold identifiers and never content. Of the 20 `wp_run` lines in 30 days of one production log, 14 were `wp eval` with the entire PHP source (up to 860 characters, page text included), and a password passed as an argument would have been written down too. Each argument is now cut to 120 characters, enough to tell which command and which post; the value of anything named like a credential is dropped (`--user_pass=…`, and the value after a bare name as in `option update my_api_key …` or `config set AUTH_KEY …`); the names of custom fields (`--meta_key`, `--keys`) are kept. Other strings the log keeps also lose credentials in a URL's query string. Lines already written are not rewritten: they leave with the 30-day retention.
+
 ## [0.21.5] - 2026-12-19
 
 ### Fixed
@@ -466,7 +471,8 @@ Code scanning (CodeQL) is now on for this repository. Its first run reported ten
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.5...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.6...HEAD
+[0.21.6]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.5...v0.21.6
 [0.21.5]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.4...v0.21.5
 [0.21.4]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.3...v0.21.4
 [0.21.3]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.2...v0.21.3

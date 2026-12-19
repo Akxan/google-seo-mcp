@@ -185,7 +185,7 @@ curl http://127.0.0.1:8080/healthz
 服务默认只监听 `127.0.0.1:8080`。对外访问请用 Caddy 或 Nginx 反向代理并开启 HTTPS，
 示例见 `deploy/Caddyfile.example` 和 `deploy/nginx.conf.example`（Nginx 必须关闭 `proxy_buffering`）。
 `/healthz` 不带令牌时只返回 `{"ok":true}`，带 Bearer 令牌时附带版本号和凭据来源。
-每次调用写入类工具都会往 stderr 写一行审计记录（工具、成败、耗时、客户端、文章 ID 或文件路径这类标识符，不含正文）；任何工具调用失败也会记一行（只读工具也算），带错误类别（`rate_limited`、`auth_expired`、`not_found` 等）和去掉引号内文字的首行错误信息，某个集成坏了能在日志里看到，不会躲在 HTTP 200 后面悄悄失败；设了 `SEO_MCP_DATA_DIR` 时同一行也写进 `<目录>/audit.log`，只保留 30 天（托管模式隐私页承诺的期限），过期的行自动删除。
+每次调用写入类工具都会往 stderr 写一行审计记录（工具、成败、耗时、客户端、文章 ID 或文件路径这类标识符，不含正文；`wp_run` 的原始命令每个参数只留前 120 个字符，名字像密码、密钥、令牌的参数不记值）；任何工具调用失败也会记一行（只读工具也算），带错误类别（`rate_limited`、`auth_expired`、`not_found` 等）和去掉引号内文字的首行错误信息，某个集成坏了能在日志里看到，不会躲在 HTTP 200 后面悄悄失败；设了 `SEO_MCP_DATA_DIR` 时同一行也写进 `<目录>/audit.log`，只保留 30 天（托管模式隐私页承诺的期限），过期的行自动删除。
 `deploy/vps-self-update.sh` 在服务器上原地更新 Docker 部署（拉取、重建、健康检查），`.github/workflows/deploy.yml` 在每次推送到 `main` 后通过部署密钥调用它；`deploy/vps-auto-pull.sh` 是兜底：GitHub 的运行器连不上服务器的时候，由服务器的 cron 跑它，发现 `main` 上有通过了测试的新提交就自己更新，不需要任何入站连接。装了它之后把仓库变量 `DEPLOY_SERVER_PULLS` 设成 `true`：运行器连不上服务器时，部署任务以一条警告结束而不是报失败（连上了但更新失败照样是红的）。
 `deploy/backup-data.sh <数据目录>` 用来给 cron 备份 `hosted.db`、`oauth.db` 和两个历史文件（`local-rank-history.jsonl`、`reviews-history.jsonl`），保留 14 天，数据库备份后做完整性校验。别用 `cp`：两个库都是 WAL 模式，最近写入的数据还在 `-wal` 文件里，直接复制 `.db` 可能拿到一个几乎空的库。
 
