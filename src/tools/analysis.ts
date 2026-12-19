@@ -1,7 +1,9 @@
 /**
  * Cross-source analyses: migration_check, cross_site_links, content_refresh_candidates,
- * knowledge_graph_check, crux_history, brand_mentions, reviews_snapshot, seo_digest.
+ * knowledge_graph_check, crux_history, brand_mentions, reviews_snapshot, local_rank_check, seo_digest.
  */
+import fs from "node:fs";
+import path from "node:path";
 import { z } from "zod";
 import { envValue } from "../env.js";
 import * as cheerio from "cheerio";
@@ -150,6 +152,201 @@ export function parseCdxRows(rows: unknown, host: string): { url: string; lastCa
     if (!prev || (ts && prev.lastCapture && ts > prev.lastCapture)) out.set(key, { url: u.toString(), lastCapture: ts });
   }
   return [...out.values()].sort((x, y) => (y.lastCapture ?? "").localeCompare(x.lastCapture ?? ""));
+}
+
+/* ---------- Google Places (reviews_snapshot, local_rank_check) ---------- */
+
+const PLACES = "https://places.googleapis.com/v1";
+const PLACE_ID = /^[A-Za-z0-9_-]{10,300}$/;
+
+/** GOOGLE_PLACE_IDS: a JSON object, site → Place ID. Sites are compared without scheme, path, `www.` or `sc-domain:`. Pure, for tests. */
+export function parsePlaceIds(raw: string | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!raw?.trim()) return out;
+  let json: unknown;
+  try { json = JSON.parse(raw); } catch { json = null; }
+  if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error('GOOGLE_PLACE_IDS is not valid: expected a JSON object such as {"example.com":"ChIJN1t_tDeuEmsRUsoyG83frY4"}.');
+  for (const [site, id] of Object.entries(json)) {
+    const host = hostFromProperty(site);
+    if (host && typeof id === "string" && id.trim()) out.set(host, id.trim());
+  }
+  return out;
+}
+
+/**
+ * Which business a call is about: its own `placeId`, else the Place ID registered for `site`, else the
+ * only registered one. Null when nothing identifies a business (the caller then searches by name or asks).
+ * A `site` that is not registered is an error that lists what is, instead of silently picking another business.
+ */
+export function resolvePlace(args: { placeId?: string; site?: string }, raw: string | undefined): { placeId: string; source: string } | null {
+  const own = args.placeId?.trim();
+  if (own) {
+    if (!PLACE_ID.test(own)) throw new Error("placeId does not look like a Google Place ID (letters, digits, '-' and '_' only, e.g. ChIJN1t_tDeuEmsRUsoyG83frY4).");
+    return { placeId: own, source: "placeId argument" };
+  }
+  const map = parsePlaceIds(raw);
+  if (args.site?.trim()) {
+    const host = hostFromProperty(args.site);
+    const id = map.get(host);
+    if (!id) throw new Error(map.size ? `No Place ID is registered for ${host} in GOOGLE_PLACE_IDS (registered: ${[...map.keys()].join(", ")}). Pass placeId instead.` : `GOOGLE_PLACE_IDS is not set, so ${host} cannot be matched to a business. Pass placeId, or set GOOGLE_PLACE_IDS to a JSON object of site → Place ID.`);
+    if (!PLACE_ID.test(id)) throw new Error(`The GOOGLE_PLACE_IDS entry for ${host} does not look like a Google Place ID.`);
+    return { placeId: id, source: `GOOGLE_PLACE_IDS (${host})` };
+  }
+  if (map.size === 1) {
+    const [host, id] = [...map.entries()][0];
+    if (!PLACE_ID.test(id)) throw new Error(`The GOOGLE_PLACE_IDS entry for ${host} does not look like a Google Place ID.`);
+    return { placeId: id, source: `GOOGLE_PLACE_IDS (${host}, the only entry)` };
+  }
+  return null;
+}
+
+/**
+ * Places API failures in words that say what to do. A 429 here is nearly always the project's own per-day
+ * cap (operators lower it as a cost guard, and every search and every lookup counts), not a Google outage.
+ * Google's message names the project number; that is dropped. Pure, for tests.
+ */
+export function placesError(status: number, message?: string): string {
+  const m = (message ?? "").split("\n")[0].replace(/project_number:\d+/g, "project_number:…").replace(/\s+/g, " ").trim().slice(0, 200);
+  const detail = m ? ` (${m})` : "";
+  if (status === 429) return `Places API: HTTP 429, quota reached${detail}. The per-day quotas of Places API (New) in the Google Cloud console count every text search and every place lookup; a cap lowered there as a cost guard resets at midnight Pacific time.`;
+  if (status === 403) return `Places API: HTTP 403${detail}. The key must allow Places API (New) and the project needs billing enabled.`;
+  if (status === 404) return `Places API: HTTP 404${detail}. No place has this ID; Place IDs can change, look it up again by name.`;
+  return `Places API: HTTP ${status}${detail}`;
+}
+
+async function placesCall<T>(apiPath: string, key: string, fieldMask: string, body?: unknown): Promise<T> {
+  const r = await fetchWithTimeout(`${PLACES}/${apiPath}`, { method: body ? "POST" : "GET", headers: { ...(body ? { "Content-Type": "application/json" } : {}), "X-Goog-Api-Key": key, "X-Goog-FieldMask": fieldMask }, body: body ? JSON.stringify(body) : undefined }, 20_000);
+  const d = (await r.json().catch(() => ({}))) as T & { error?: { message?: string } };
+  if (!r.ok) throw new Error(placesError(r.status, d.error?.message));
+  return d;
+}
+
+function placesKey(): string {
+  const key = envValue("GOOGLE_PLACES_API_KEY");
+  if (!key) throw new Error("GOOGLE_PLACES_API_KEY is not set. Enable 'Places API (New)' on the GCP project (requires billing) and create a key that allows it.");
+  return key;
+}
+
+export interface ReviewPoint { at: string; placeId: string; rating: number | null; reviewCount: number | null }
+
+/**
+ * How a business's rating and review count moved: against the latest snapshot from an earlier day, and
+ * against the first one on record when that is a different snapshot. Null until an earlier day exists.
+ * Same-day snapshots are ignored so that calling twice in a row does not report "no change since today". Pure.
+ */
+export function reviewTrend(history: ReviewPoint[], current: ReviewPoint): { previous: ReviewDelta; first?: ReviewDelta; snapshots: number } | null {
+  const day = current.at.slice(0, 10);
+  const earlier = history.filter((h) => h.placeId === current.placeId && h.at.slice(0, 10) < day).sort((x, y) => x.at.localeCompare(y.at));
+  if (!earlier.length) return null;
+  const delta = (h: ReviewPoint): ReviewDelta => ({
+    date: h.at.slice(0, 10),
+    daysAgo: Math.round((Date.parse(day) - Date.parse(h.at.slice(0, 10))) / 86_400_000),
+    rating: h.rating,
+    reviewCount: h.reviewCount,
+    newReviews: h.reviewCount == null || current.reviewCount == null ? null : current.reviewCount - h.reviewCount,
+    ratingChange: h.rating == null || current.rating == null ? null : round(current.rating - h.rating, 2),
+  });
+  const prev = earlier[earlier.length - 1];
+  return { previous: delta(prev), first: earlier[0] !== prev ? delta(earlier[0]) : undefined, snapshots: earlier.length };
+}
+export interface ReviewDelta { date: string; daysAgo: number; rating: number | null; reviewCount: number | null; newReviews: number | null; ratingChange: number | null }
+
+/** Parse the history file's lines, skipping anything malformed (a half-written line must not break the tool). Pure. */
+export function parseReviewHistory(text: string): ReviewPoint[] {
+  const out: ReviewPoint[] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const j = JSON.parse(line) as Partial<ReviewPoint>;
+      if (typeof j.at === "string" && typeof j.placeId === "string") out.push({ at: j.at, placeId: j.placeId, rating: typeof j.rating === "number" ? j.rating : null, reviewCount: typeof j.reviewCount === "number" ? j.reviewCount : null });
+    } catch { /* skip */ }
+  }
+  return out;
+}
+
+/**
+ * Remember today's rating and count in <dir>/reviews-history.jsonl and return the trend against earlier days.
+ * Only the two numbers are kept (no review text, no author names). One line per business per day: a second
+ * call the same day adds a line only when a number changed. Read and append are synchronous on purpose, so
+ * two calls cannot interleave. Never throws: a read-only or missing data directory costs the trend, not the answer.
+ */
+export function recordReviewPoint(dir: string, point: ReviewPoint): ReturnType<typeof reviewTrend> {
+  try {
+    const file = path.join(dir, "reviews-history.jsonl");
+    const history = fs.existsSync(file) ? parseReviewHistory(fs.readFileSync(file, "utf8")) : [];
+    const mine = history.filter((h) => h.placeId === point.placeId);
+    const last = mine[mine.length - 1];
+    const sameDay = last && last.at.slice(0, 10) === point.at.slice(0, 10);
+    if (!sameDay || last.rating !== point.rating || last.reviewCount !== point.reviewCount) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.appendFileSync(file, `${JSON.stringify(point)}\n`);
+    }
+    return reviewTrend(history, point);
+  } catch { return null; }
+}
+
+export interface RankedPlace { id: string; name?: string; rating?: number; reviews?: number; type?: string }
+
+type LatLng = { latitude: number; longitude: number };
+
+/**
+ * Where to search from when the caller names no point. A business with a public address has a `location`.
+ * A service-area business (one that visits its customers: guides, plumbers) has neither address nor
+ * location, only a `viewport` over the area it serves, so the centre of that box stands in. Pure.
+ */
+export function placeCentre(place: { location?: LatLng; viewport?: { low?: LatLng; high?: LatLng } }): { latitude: number; longitude: number; from: string } | null {
+  if (place.location && Number.isFinite(place.location.latitude) && Number.isFinite(place.location.longitude)) return { latitude: place.location.latitude, longitude: place.location.longitude, from: "the business's own location" };
+  const { low, high } = place.viewport ?? {};
+  if (low && high && [low.latitude, low.longitude, high.latitude, high.longitude].every(Number.isFinite)) {
+    // A box that crosses the antimeridian has low.longitude > high.longitude: its middle is on the far side.
+    let lng = (low.longitude + high.longitude) / 2;
+    if (low.longitude > high.longitude) lng = lng > 0 ? lng - 180 : lng + 180;
+    return { latitude: (low.latitude + high.latitude) / 2, longitude: lng, from: "the centre of the business's service area (it has no public address)" };
+  }
+  return null;
+}
+
+function median(xs: number[]): number | null {
+  if (!xs.length) return null;
+  const v = [...xs].sort((a, b) => a - b);
+  const mid = Math.floor(v.length / 2);
+  return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
+}
+
+/**
+ * Where a business sits in an ordered list of places. `rank` is null when it is not in the list at all.
+ * `ahead` describes the places above it (all of them when it is absent): how many reviews and what rating
+ * it takes to be there. The `top` rows always include the business itself, even when it ranks below them. Pure.
+ */
+export function localRank(places: RankedPlace[], placeId: string, top = 10) {
+  const seen = new Set<string>();
+  const list = places.filter((p) => p.id && !seen.has(p.id) && seen.add(p.id));
+  const idx = list.findIndex((p) => p.id === placeId);
+  const above = idx < 0 ? list : list.slice(0, idx);
+  const row = (p: RankedPlace, i: number) => ({ rank: i + 1, name: p.name, rating: p.rating, reviews: p.reviews, type: p.type, you: p.id === placeId ? true : undefined });
+  const rows = list.slice(0, top).map(row);
+  if (idx >= top) rows.push(row(list[idx], idx));
+  return {
+    rank: idx < 0 ? null : idx + 1,
+    of: list.length,
+    ahead: above.length ? { count: above.length, medianReviews: round(median(above.map((p) => p.reviews ?? 0)), 0), medianRating: round(median(above.filter((p) => p.rating != null).map((p) => p.rating!)), 1) } : undefined,
+    top: rows,
+  };
+}
+
+/** One line a reader can act on, from the per-query ranks. Pure. */
+export function rankSummary(results: { query: string; rank?: number | null; error?: string }[]) {
+  const done = results.filter((r) => !r.error);
+  const ranked = done.filter((r) => r.rank != null).sort((a, b) => a.rank! - b.rank!);
+  return {
+    queries: results.length,
+    inTop3: ranked.filter((r) => r.rank! <= 3).length,
+    inTop10: ranked.filter((r) => r.rank! <= 10).length,
+    notFound: done.filter((r) => r.rank == null).map((r) => r.query),
+    failed: results.length - done.length || undefined,
+    best: ranked[0] ? { query: ranked[0].query, rank: ranked[0].rank } : undefined,
+    worst: ranked.length > 1 ? { query: ranked[ranked.length - 1].query, rank: ranked[ranked.length - 1].rank } : undefined,
+  };
 }
 
 export function registerAnalysisTools(server: McpServer) {
@@ -348,7 +545,7 @@ export function registerAnalysisTools(server: McpServer) {
       description:
         "Check whether a brand/business/place exists as an entity in Wikidata (free, no key) and in Google's Knowledge Graph Search API (needs the 'Knowledge Graph Search API' enabled on the GCP project and a key in GOOGLE_API_KEY or PAGESPEED_API_KEY). AI engines and Google rely on entities to know 'who' a site is; if none exists, the result includes the steps to establish one. Narrow a generic heritage or place name with types, or pass ids to follow one known entity over time instead of searching by name again.",
       inputSchema: {
-        name: z.string().describe("Entity name, e.g. 'Altai Turismo' or 'Casa Sefardí de Sevilla'."),
+        name: z.string().describe("Entity name, e.g. 'Example Bakery' or 'Jane Doe'."),
         languages: z.array(z.string()).default(["en", "es"]),
         limit: z.number().int().min(1).max(20).default(5),
         types: z.array(z.string()).max(10).optional().describe("Restrict Knowledge Graph hits to these schema.org types, e.g. ['Organization','Place','TouristAttraction'] - the fastest way to cut the noise around a generic monument or town name."),
@@ -597,27 +794,92 @@ export function registerAnalysisTools(server: McpServer) {
     {
       title: "Google Business reviews snapshot (Places API)",
       description:
-        "Fetch rating, review count and the latest reviews of a Google Business Profile via the Places API (New), to monitor reputation and spot what visitors praise or complain about. Do NOT copy these numbers into AggregateRating schema: Google forbids aggregating ratings from another site, and a business marking up reviews about itself makes the page ineligible for review stars. Requires GOOGLE_PLACES_API_KEY with 'Places API (New)' enabled (billing must be enabled on the project; Google grants a monthly free allowance).",
-      inputSchema: { query: z.string().optional().describe("Business name + city to search, e.g. 'Altai Turismo Sevilla'."), placeId: z.string().optional().describe("Google Place ID if known (skips the search)."), language: z.string().default("en") },
+        "Rating, review count and a few recent reviews of a Google Business Profile via the Places API (New), to monitor reputation and spot what visitors praise or complain about; with a data directory the server also reports the change since earlier calls (new reviews, rating movement). For where the business ranks against competitors use local_rank_check. Google returns at most five reviews, picked by relevance. Do NOT copy these numbers into AggregateRating schema: Google forbids aggregating ratings from another site, and a business marking up reviews about itself makes the page ineligible for review stars. Requires GOOGLE_PLACES_API_KEY with 'Places API (New)' enabled (billing must be enabled on the project; Google grants a monthly free allowance). A name search costs two billed requests, a Place ID one.",
+      inputSchema: {
+        query: z.string().optional().describe("Business name + city to search, e.g. 'Example Bakery Lisbon'. Use the name as it appears on Google Maps."),
+        placeId: z.string().optional().describe("Google Place ID if known (skips the search)."),
+        site: z.string().optional().describe("Site whose business is registered in GOOGLE_PLACE_IDS, e.g. 'example.com' (skips the search). With one registered business, all three may be omitted."),
+        language: z.string().default("en").describe("Language for names and review text, e.g. 'es'."),
+      },
     },
     tool(async (a) => {
-      const key = envValue("GOOGLE_PLACES_API_KEY");
-      if (!key) throw new Error("GOOGLE_PLACES_API_KEY is not set. Enable 'Places API (New)' on the GCP project (requires billing) and create a key restricted to it.");
-      let placeId = a.placeId;
-      let candidates: unknown[] = [];
-      if (!placeId) {
-        if (!a.query) throw new Error("Provide query or placeId.");
-        const sr = await fetchWithTimeout("https://places.googleapis.com/v1/places:searchText", { method: "POST", headers: { "Content-Type": "application/json", "X-Goog-Api-Key": key, "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.rating,places.userRatingCount" }, body: JSON.stringify({ textQuery: a.query, languageCode: a.language }) }, 20_000);
-        const sd = (await sr.json()) as { error?: { message?: string }; places?: { id: string; displayName?: { text: string }; formattedAddress?: string; rating?: number; userRatingCount?: number }[] };
-        if (!sr.ok) throw new Error(`Places API: ${sd.error?.message ?? `HTTP ${sr.status}`}`);
+      const key = placesKey();
+      const raw = envValue("GOOGLE_PLACE_IDS");
+      let resolved = a.placeId?.trim() || a.site?.trim() ? resolvePlace({ placeId: a.placeId, site: a.site }, raw) : null;
+      if (!resolved && !a.query?.trim()) resolved = resolvePlace({}, raw);
+      let candidates: { placeId: string; name?: string; address?: string; rating?: number; reviews?: number }[] = [];
+      if (!resolved) {
+        if (!a.query?.trim()) throw new Error("Provide query (business name + city), placeId, or site (a site needs an entry in GOOGLE_PLACE_IDS).");
+        const sd = await placesCall<{ places?: { id: string; displayName?: { text: string }; formattedAddress?: string; rating?: number; userRatingCount?: number }[] }>("places:searchText", key, "places.id,places.displayName,places.formattedAddress,places.rating,places.userRatingCount", { textQuery: a.query, languageCode: a.language, includePureServiceAreaBusinesses: true });
         candidates = (sd.places ?? []).map((p) => ({ placeId: p.id, name: p.displayName?.text, address: p.formattedAddress, rating: p.rating, reviews: p.userRatingCount }));
-        placeId = sd.places?.[0]?.id;
-        if (!placeId) return { query: a.query, candidates, note: "No place found" };
+        if (!candidates.length) return { query: a.query, candidates, note: "No place matched this text. The listing may carry a different name than the brand: search with the exact name shown on Google Maps plus the city, or pass placeId (Google's Place ID Finder gives it)." };
+        resolved = { placeId: candidates[0].placeId, source: "text search (first match)" };
       }
-      const dr = await fetchWithTimeout(`https://places.googleapis.com/v1/places/${placeId}?languageCode=${a.language}`, { headers: { "X-Goog-Api-Key": key, "X-Goog-FieldMask": "id,displayName,formattedAddress,rating,userRatingCount,googleMapsUri,websiteUri,internationalPhoneNumber,reviews,businessStatus,regularOpeningHours" } }, 20_000);
-      const d = (await dr.json()) as { error?: { message?: string }; displayName?: { text: string }; formattedAddress?: string; rating?: number; userRatingCount?: number; googleMapsUri?: string; websiteUri?: string; internationalPhoneNumber?: string; businessStatus?: string; reviews?: { rating?: number; relativePublishTimeDescription?: string; publishTime?: string; text?: { text: string }; authorAttribution?: { displayName?: string } }[] };
-      if (!dr.ok) throw new Error(`Places API: ${d.error?.message ?? `HTTP ${dr.status}`}`);
-      return { placeId, name: d.displayName?.text, address: d.formattedAddress, phone: d.internationalPhoneNumber, website: d.websiteUri, mapsUrl: d.googleMapsUri, status: d.businessStatus, rating: d.rating, reviewCount: d.userRatingCount, latestReviews: (d.reviews ?? []).map((r) => ({ rating: r.rating, when: r.relativePublishTimeDescription, date: r.publishTime, author: r.authorAttribution?.displayName, text: r.text?.text?.slice(0, 500) })), schemaWarning: "Do not publish these values as AggregateRating: Google prohibits aggregating ratings from other sites, and self-serving reviews on your own LocalBusiness/Organization page are ineligible for the star feature. Collect reviews on your own site instead.", otherCandidates: candidates.slice(1) };
+      const d = await placesCall<{ displayName?: { text: string }; formattedAddress?: string; rating?: number; userRatingCount?: number; googleMapsUri?: string; websiteUri?: string; internationalPhoneNumber?: string; businessStatus?: string; reviews?: { rating?: number; relativePublishTimeDescription?: string; publishTime?: string; text?: { text: string }; authorAttribution?: { displayName?: string } }[] }>(`places/${resolved.placeId}?languageCode=${encodeURIComponent(a.language)}`, key, "id,displayName,formattedAddress,rating,userRatingCount,googleMapsUri,websiteUri,internationalPhoneNumber,reviews,businessStatus,regularOpeningHours");
+      const dir = envValue("SEO_MCP_DATA_DIR");
+      const trend = dir ? recordReviewPoint(dir, { at: new Date().toISOString(), placeId: resolved.placeId, rating: d.rating ?? null, reviewCount: d.userRatingCount ?? null }) : undefined;
+      return { placeId: resolved.placeId, resolvedFrom: resolved.source, name: d.displayName?.text, address: d.formattedAddress, phone: d.internationalPhoneNumber, website: d.websiteUri, mapsUrl: d.googleMapsUri, status: d.businessStatus, rating: d.rating, reviewCount: d.userRatingCount, trend: dir ? trend ?? { note: "First snapshot on record; later calls on another day report new reviews and rating change against it." } : undefined, latestReviews: (d.reviews ?? []).map((r) => ({ rating: r.rating, when: r.relativePublishTimeDescription, date: r.publishTime, author: r.authorAttribution?.displayName, text: r.text?.text?.slice(0, 500) })).sort((x, y) => (y.date ?? "").localeCompare(x.date ?? "")), schemaWarning: "Do not publish these values as AggregateRating: Google prohibits aggregating ratings from other sites, and self-serving reviews on your own LocalBusiness/Organization page are ineligible for the star feature. Collect reviews on your own site instead.", otherCandidates: candidates.length > 1 ? candidates.slice(1) : undefined };
+    }),
+  );
+
+  server.registerTool(
+    "local_rank_check",
+    {
+      title: "Local ranking vs competitors (Places API)",
+      description:
+        "Where a business ranks on Google Maps for the searches a customer would type, and who is ahead: runs each query through Places Text Search centred on a point (default: the business itself) and returns the business's position, the top places with their ratings and review counts, and what the places above it have in common. Use reviews_snapshot for the business's own reviews. The order is Places relevance for a searcher at that point: close to the local pack and the Maps app, which also personalise, so compare runs over time rather than trusting one position. Each query costs one billed Text Search request per page, plus one place lookup per call; needs GOOGLE_PLACES_API_KEY.",
+      inputSchema: {
+        queries: z.array(z.string().min(2)).min(1).max(10).describe("What a customer would search, e.g. ['walking tour', 'private guide']. Naming the city is optional: results are biased to `near`."),
+        site: z.string().optional().describe("Site whose business is registered in GOOGLE_PLACE_IDS, e.g. 'example.com'. With one registered business, site and placeId may both be omitted."),
+        placeId: z.string().optional().describe("Google Place ID of the business to look for."),
+        near: z.object({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) }).optional().describe("Where the searcher is. Default: the business's own location. Rank changes with it: try the city centre or a district your customers stay in."),
+        radiusKm: z.number().min(0.5).max(50).default(10).describe("Radius of the area results are biased towards."),
+        pages: z.number().int().min(1).max(3).default(1).describe("Result pages per query, 20 places each. Each page is one billed request."),
+        language: z.string().default("en").describe("Language of the searcher, e.g. 'es'. Rankings differ by language."),
+        region: z.string().length(2).optional().describe("Two-letter country of the searcher, e.g. 'es'."),
+      },
+    },
+    tool(async (a, extra) => {
+      const key = placesKey();
+      const resolved = resolvePlace({ placeId: a.placeId, site: a.site }, envValue("GOOGLE_PLACE_IDS"));
+      if (!resolved) throw new Error("Provide placeId, or site (a site needs an entry in GOOGLE_PLACE_IDS). reviews_snapshot with a name query finds a Place ID.");
+      const stop = heartbeat(extra, "Searching Google Places");
+      try {
+        let requests = 1;
+        const me = await placesCall<{ id?: string; displayName?: { text: string }; location?: LatLng; viewport?: { low?: LatLng; high?: LatLng }; rating?: number; userRatingCount?: number }>(`places/${resolved.placeId}?languageCode=${encodeURIComponent(a.language)}`, key, "id,displayName,location,viewport,rating,userRatingCount");
+        // Search results carry a place's current ID; a registered ID that Google has since replaced still resolves, to the current one in `me.id`.
+        const centre = a.near ? { ...a.near, from: "near argument" } : placeCentre(me);
+        if (!centre) throw new Error("Google returns no location for this business. Pass near with the latitude and longitude to search from.");
+        let halted: string | null = null;
+        const results = await mapLimit(a.queries, 3, async (q) => {
+          if (halted) return { query: q, error: halted };
+          try {
+            const places: RankedPlace[] = [];
+            let pageToken: string | undefined;
+            for (let page = 0; page < a.pages; page++) {
+              requests++;
+              const d = await placesCall<{ places?: { id: string; displayName?: { text: string }; rating?: number; userRatingCount?: number; primaryTypeDisplayName?: { text: string } }[]; nextPageToken?: string }>("places:searchText", key, "places.id,places.displayName,places.rating,places.userRatingCount,places.primaryTypeDisplayName,nextPageToken", { textQuery: q, languageCode: a.language, regionCode: a.region, pageSize: 20, pageToken, includePureServiceAreaBusinesses: true, locationBias: { circle: { center: { latitude: centre.latitude, longitude: centre.longitude }, radius: Math.round(a.radiusKm * 1000) } } });
+              for (const p of d.places ?? []) places.push({ id: p.id, name: p.displayName?.text, rating: p.rating, reviews: p.userRatingCount, type: p.primaryTypeDisplayName?.text });
+              pageToken = d.nextPageToken;
+              if (!pageToken) break;
+            }
+            return { query: q, ...localRank(places, me.id ?? resolved.placeId) };
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            if (/HTTP (429|403)\b/.test(msg)) halted = msg;
+            return { query: q, error: msg };
+          }
+        });
+        if (results.every((r) => "error" in r)) throw new Error((results[0] as { error: string }).error);
+        return {
+          business: { placeId: resolved.placeId, resolvedFrom: resolved.source, name: me.displayName?.text, rating: me.rating, reviewCount: me.userRatingCount },
+          near: { latitude: round(centre.latitude, 5), longitude: round(centre.longitude, 5), radiusKm: a.radiusKm, from: centre.from },
+          summary: rankSummary(results as { query: string; rank?: number | null; error?: string }[]),
+          results,
+          requests,
+          note: "Positions are Places Text Search order for a searcher at this point and language. A null rank means the business was not among the places returned (up to 20 per page); ask for more pages or a narrower query before reading it as invisible.",
+        };
+      } finally { stop(); }
     }),
   );
 }

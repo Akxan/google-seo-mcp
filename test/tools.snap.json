@@ -64,6 +64,7 @@
   "knowledge_graph_check",
   "llms_txt_check",
   "llms_txt_generate",
+  "local_rank_check",
   "migration_check",
   "oauth_list_grants",
   "oauth_revoke_grant",

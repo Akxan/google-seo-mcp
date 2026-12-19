@@ -17,7 +17,7 @@ export function registerGmailTools(server: McpServer) {
       description:
         "Search the authorized Gmail mailbox (read-only) and list matching messages with their attachments (name, type, size), so a photo or document someone emailed can be committed to GitHub with github_commit_attachment. Gmail search syntax: from:, subject:, newer_than:7d, filename:jpg. By default only messages with an attachment are returned; set requireAttachment=false to find a message whose text is in the body itself and read it with gmail_get_message. Only a ~200-character snippet is shown here.",
       inputSchema: {
-        query: z.string().default("newer_than:30d").describe("Gmail search query, e.g. 'from:alba newer_than:14d'."),
+        query: z.string().default("newer_than:30d").describe("Gmail search query, e.g. 'from:jane newer_than:14d'."),
         max: z.number().int().min(1).max(50).default(10).describe("Most messages to return."),
         requireAttachment: z.boolean().default(true).describe("Keep the implicit 'has:attachment' filter. false searches every message, including ones whose content is in the email body (read it with gmail_get_message)."),
       },

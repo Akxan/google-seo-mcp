@@ -12,6 +12,8 @@ test("toolsetOf maps prefixes to toolsets", () => {
   assert.equal(toolsetOf("wp_update_seo"), "wordpress");
   assert.equal(toolsetOf("github_get_file"), "github");
   assert.equal(toolsetOf("site_crawl"), "web");
+  assert.equal(toolsetOf("local_rank_check"), "analysis");
+  assert.equal(toolsetOf("reviews_snapshot"), "analysis");
   assert.equal(toolsetOf("knowledge_graph_check"), "geo");
   assert.equal(toolsetOf("migration_check"), "analysis");
   assert.equal(toolsetOf("google_auth_status"), "core");

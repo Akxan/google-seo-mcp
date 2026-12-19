@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>google-seo-mcp：给 AI 助手用的 SEO 与 GEO MCP 服务</title>
-<meta name="description" content="开源 MCP 服务：把 Google Search Console、GA4、Bing 站长工具、GEO 审计、WordPress 和 GitHub 做成 108 个工具，Claude Code、ChatGPT、Cursor、Codex 都能用。">
+<meta name="description" content="开源 MCP 服务：把 Google Search Console、GA4、Bing 站长工具、GEO 审计、WordPress 和 GitHub 做成 109 个工具，Claude Code、ChatGPT、Cursor、Codex 都能用。">
 <meta name="author" content="Akxan">
 <link rel="canonical" href="https://akxan.github.io/google-seo-mcp/zh/">
 <link rel="alternate" hreflang="en" href="https://akxan.github.io/google-seo-mcp/">
@@ -14,7 +14,7 @@
 <meta property="og:site_name" content="google-seo-mcp">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:title" content="google-seo-mcp：给 AI 助手用的 SEO 与 GEO MCP 服务">
-<meta property="og:description" content="把 Google Search Console、GA4、Bing 站长工具、网页与 GEO 审计、WordPress 和 GitHub 做成 108 个工具，支持 Claude Code、ChatGPT、Cursor、Codex 和任何 MCP 客户端。">
+<meta property="og:description" content="把 Google Search Console、GA4、Bing 站长工具、网页与 GEO 审计、WordPress 和 GitHub 做成 109 个工具，支持 Claude Code、ChatGPT、Cursor、Codex 和任何 MCP 客户端。">
 <meta property="og:url" content="https://akxan.github.io/google-seo-mcp/zh/">
 <meta property="og:image" content="https://akxan.github.io/google-seo-mcp/assets/social-preview.png">
 <meta property="og:image:width" content="1280">
@@ -44,7 +44,7 @@
       "@id": "https://akxan.github.io/google-seo-mcp/zh/",
       "url": "https://akxan.github.io/google-seo-mcp/zh/",
       "name": "google-seo-mcp：给 AI 助手用的 SEO 与 GEO MCP 服务",
-      "description": "开源 MCP 服务：把 Google Search Console、GA4、Bing 站长工具、GEO 审计、WordPress 和 GitHub 做成 108 个工具，Claude Code、ChatGPT、Cursor、Codex 都能用。",
+      "description": "开源 MCP 服务：把 Google Search Console、GA4、Bing 站长工具、GEO 审计、WordPress 和 GitHub 做成 109 个工具，Claude Code、ChatGPT、Cursor、Codex 都能用。",
       "inLanguage": "zh-Hans",
       "isPartOf": { "@id": "https://akxan.github.io/google-seo-mcp/#website" },
       "about": { "@id": "https://akxan.github.io/google-seo-mcp/#software" },
@@ -54,7 +54,7 @@
       "datePublished": "2026-12-18",
       "dateModified": "2026-12-19",
       "mainEntity": [
-        { "@type": "Question", "name": "google-seo-mcp 是什么？", "acceptedAnswer": { "@type": "Answer", "text": "google-seo-mcp 是一个开源（MIT）的 Model Context Protocol 服务，让 AI 助手从头到尾完成 SEO 和 GEO 工作：读取 Google Search Console、GA4 和 Bing 站长工具的数据，审计页面和结构化数据，检查 AI 搜索引擎怎么看你的网站，再把修改发布到 WordPress 或托管在 GitHub 上的静态站。共 108 个工具，可以在本机通过 stdio 运行，也可以作为 Streamable HTTP 服务 24 小时运行。" } },
+        { "@type": "Question", "name": "google-seo-mcp 是什么？", "acceptedAnswer": { "@type": "Answer", "text": "google-seo-mcp 是一个开源（MIT）的 Model Context Protocol 服务，让 AI 助手从头到尾完成 SEO 和 GEO 工作：读取 Google Search Console、GA4 和 Bing 站长工具的数据，审计页面和结构化数据，检查 AI 搜索引擎怎么看你的网站，再把修改发布到 WordPress 或托管在 GitHub 上的静态站。共 109 个工具，可以在本机通过 stdio 运行，也可以作为 Streamable HTTP 服务 24 小时运行。" } },
         { "@type": "Question", "name": "和其他 SEO MCP 有什么不同？", "acceptedAnswer": { "@type": "Answer", "text": "大多数 SEO MCP 只封装一个 API，比如只接 Search Console 或某个关键词数据库。google-seo-mcp 把整个流程放进一个服务：数据（Search Console、GA4、Bing 站长工具、PageSpeed、CrUX）、诊断（排名 8–20 的机会词、关键词互抢、内容衰退、索引覆盖、全站爬取）、GEO 检查（AI 爬虫、llms.txt、问答覆盖、AI 引用），以及发布（WordPress、GitHub 提交、图片转换），每个写入操作都能先预览。" } },
         { "@type": "Question", "name": "支持哪些 AI 客户端和模型？", "acceptedAnswer": { "@type": "Answer", "text": "任何 MCP 客户端都能用：Claude Code、Claude 桌面版和 claude.ai、ChatGPT、OpenAI Codex、Cursor、VS Code、Gemini CLI、Cline、Cherry Studio、n8n、Dify。ChatGPT 填不了固定令牌，要连 HTTP 服务并走 OAuth。模型需要支持函数调用。" } },
         { "@type": "Question", "name": "需要哪些 API 密钥，要花钱吗？", "acceptedAnswer": { "@type": "Answer", "text": "服务本身免费。Search Console 和 GA4 用你自己的 Google 服务账号或 OAuth 授权，不收费；PageSpeed Insights、CrUX、Knowledge Graph 用免费的 Google API 密钥；Bing 的数据需要在 Bing 站长工具里免费生成一个 API 密钥。付费的第三方密钥都是可选的，只影响少数几个工具。" } },
@@ -108,7 +108,7 @@
   <div class="label" data-reveal>开源的 Model Context Protocol 服务</div>
   <h1><span class="l0" data-split style="--d:100ms">给 AI 助手用的</span> <span class="l1" lang="en" data-kinetic="100,540" style="--s:80ms;--d:350ms">SEO <i class="amp">&amp;</i> GEO</span> <span class="l2" data-split style="--d:950ms">MCP <em>服务</em></span></h1>
   <div class="hero-foot">
-    <p class="lead" data-reveal style="--d:1100ms"><strong>google-seo-mcp</strong> 把 Google Search Console、Google Analytics 4、Bing 站长工具、网页与 GEO 审计、WordPress 和 GitHub 做成 108 个工具，Claude Code、ChatGPT、Cursor、Codex 和任何 MCP 客户端都能用。助手可以在一次对话里找出 SEO 问题、动手修改、再核对结果。</p>
+    <p class="lead" data-reveal style="--d:1100ms"><strong>google-seo-mcp</strong> 把 Google Search Console、Google Analytics 4、Bing 站长工具、网页与 GEO 审计、WordPress 和 GitHub 做成 109 个工具，Claude Code、ChatGPT、Cursor、Codex 和任何 MCP 客户端都能用。助手可以在一次对话里找出 SEO 问题、动手修改、再核对结果。</p>
     <p class="actions" data-reveal style="--d:1250ms">
       <a class="btn" href="https://github.com/Akxan/google-seo-mcp" data-halo="GitHub">在 GitHub 上查看 <i aria-hidden="true">↗</i></a>
       <a class="quiet" href="#quick-start">快速开始</a>
@@ -167,7 +167,7 @@
 
 <section class="sect wrap" id="tools">
   <div class="cover-head">
-    <p class="tally" data-reveal><b data-count="total">108</b><span>个工具</span></p>
+    <p class="tally" data-reveal><b data-count="total">109</b><span>个工具</span></p>
     <div>
       <p class="label" data-reveal>覆盖范围</p>
       <h2 data-split>九个领域，<em>一个服务</em></h2>
@@ -180,7 +180,7 @@
     <details class="area"><summary><h3>Bing 站长工具</h3><span class="blurb">按日期、关键词或页面看点击和展示；抓取与收录状态；网址检查；提交站点地图；关键词搜索量，带六个月的每周历史。</span><span class="count" data-count="bing">6</span><span class="plus" aria-hidden="true"></span></summary><ul class="tools"><!--tools:bing--><li>bing_crawl_status</li><li>bing_keyword_volume</li><li>bing_list_sites</li><li>bing_search_performance</li><li>bing_submit_sitemap</li><li>bing_url_info</li><!--/tools--></ul></details>
     <details class="area"><summary><h3>网页与全站审计</h3><span class="blurb">单页审计、全站爬取、PageSpeed 与核心网页指标、站点地图和 robots.txt 检查、规范主机、hreflang、社交分享预览、页面对比和关键词联想。</span><span class="count" data-count="web">10</span><span class="plus" aria-hidden="true"></span></summary><ul class="tools"><!--tools:web--><li>canonical_host_check</li><li>compare_pages</li><li>hreflang_check</li><li>keyword_suggest</li><li>page_audit</li><li>pagespeed</li><li>robots_check</li><li>site_crawl</li><li>sitemap_check</li><li>social_preview_check</li><!--/tools--></ul></details>
     <details class="area"><summary><h3>GEO 与 AI 搜索</h3><span class="blurb">GPTBot、OAI-SearchBot、ClaudeBot、PerplexityBot 等 AI 爬虫能否访问，llms.txt 的检查与生成，结构化数据审计，问答覆盖，E-E-A-T 信号，AI 引用追踪和 IndexNow。</span><span class="count" data-count="geo">14</span><span class="plus" aria-hidden="true"></span></summary><ul class="tools"><!--tools:geo--><li>ai_citation_check</li><li>ai_crawler_access</li><li>ai_search_sources</li><li>brand_mentions</li><li>eeat_audit</li><li>geo_answer_coverage</li><li>geo_page_score</li><li>indexnow_submit</li><li>knowledge_graph_check</li><li>llms_txt_check</li><li>llms_txt_generate</li><li>schema_generate</li><li>schema_validate</li><li>structured_data_audit</li><!--/tools--></ul></details>
-    <details class="area"><summary><h3>跨数据源分析</h3><span class="blurb">和上一个周期相比变了什么、迁移前的网址安全检查、站点之间的链接、需要更新的内容、真实用户的核心网页指标历史、维基百科浏览量。</span><span class="count" data-count="analysis">8</span><span class="plus" aria-hidden="true"></span></summary><ul class="tools"><!--tools:analysis--><li>content_refresh_candidates</li><li>cross_site_links</li><li>crux_history</li><li>crux_snapshot</li><li>migration_check</li><li>reviews_snapshot</li><li>seo_digest</li><li>wikipedia_pageviews</li><!--/tools--></ul></details>
+    <details class="area"><summary><h3>跨数据源分析</h3><span class="blurb">和上一个周期相比变了什么、迁移前的网址安全检查、站点之间的链接、需要更新的内容、真实用户的核心网页指标历史、维基百科浏览量、Google 商家评价与地图上的本地排名。</span><span class="count" data-count="analysis">9</span><span class="plus" aria-hidden="true"></span></summary><ul class="tools"><!--tools:analysis--><li>content_refresh_candidates</li><li>cross_site_links</li><li>crux_history</li><li>crux_snapshot</li><li>local_rank_check</li><li>migration_check</li><li>reviews_snapshot</li><li>seo_digest</li><li>wikipedia_pageviews</li><!--/tools--></ul></details>
     <details class="area"><summary><h3>WordPress <small>可选</small></h3><span class="blurb">通过 SSH 和 WP-CLI 管理文章、Yoast SEO 字段、重定向、媒体、分类、JSON-LD、全站 SEO 设置和缓存清理，包括 BeTheme 页面构建器里的内容。</span><span class="count" data-count="wordpress">28</span><span class="plus" aria-hidden="true"></span></summary><ul class="tools"><!--tools:wordpress--><li>wp_add_redirect</li><li>wp_builder_check</li><li>wp_builder_list_items</li><li>wp_builder_restore</li><li>wp_builder_update</li><li>wp_bulk_update_seo</li><li>wp_delete_cache</li><li>wp_delete_redirect</li><li>wp_get_post</li><li>wp_get_schema</li><li>wp_get_seo_settings</li><li>wp_internal_link_suggestions</li><li>wp_list_media</li><li>wp_list_posts</li><li>wp_list_redirects</li><li>wp_list_revisions</li><li>wp_list_terms</li><li>wp_run</li><li>wp_seo_status</li><li>wp_set_schema</li><li>wp_site_info</li><li>wp_update_media</li><li>wp_update_post</li><li>wp_update_post_from_revision</li><li>wp_update_seo</li><li>wp_update_seo_settings</li><li>wp_update_term</li><li>wp_upload_media</li><!--/tools--></ul></details>
     <details class="area"><summary><h3>GitHub <small>可选</small></h3><span class="blurb">读取文件，一次提交多个文件（支持查找替换式的局部修改），转换并提交图片，确认构建已经上线，在任何客户端都能改静态站。</span><span class="count" data-count="github">8</span><span class="plus" aria-hidden="true"></span></summary><ul class="tools"><!--tools:github--><li>github_build_status</li><li>github_commit_attachment</li><li>github_commit_files</li><li>github_commit_image</li><li>github_get_file</li><li>github_list_commits</li><li>github_list_dir</li><li>github_search_code</li><!--/tools--></ul></details>
     <details class="area"><summary><h3>Gmail <small>可选，只读</small></h3><span class="blurb">找到别人发来的照片和稿件，把附件直接提交进仓库，不用离开对话。</span><span class="count" data-count="gmail">2</span><span class="plus" aria-hidden="true"></span></summary><ul class="tools"><!--tools:gmail--><li>gmail_find_attachments</li><li>gmail_get_message</li><!--/tools--></ul></details>
@@ -307,7 +307,7 @@ tool_timeout_sec = 600          <span class="c"># pagespeed、site_crawl 会超�
     </header>
     <div>
       <div class="faq" data-stagger>
-      <details class="qa" open><summary><h3>google-seo-mcp 是什么？</h3><span class="plus" aria-hidden="true"></span></summary><div class="a"><p>google-seo-mcp 是一个开源（MIT）的 <a href="https://modelcontextprotocol.io">Model Context Protocol</a> 服务，让 AI 助手从头到尾完成 SEO 和 GEO 工作：读取 Google Search Console、GA4 和 Bing 站长工具的数据，审计页面和结构化数据，检查 AI 搜索引擎怎么看你的网站，再把修改发布到 WordPress 或托管在 GitHub 上的静态站。共 108 个工具，可以在本机通过 stdio 运行，也可以作为 Streamable HTTP 服务 24 小时运行。</p></div></details>
+      <details class="qa" open><summary><h3>google-seo-mcp 是什么？</h3><span class="plus" aria-hidden="true"></span></summary><div class="a"><p>google-seo-mcp 是一个开源（MIT）的 <a href="https://modelcontextprotocol.io">Model Context Protocol</a> 服务，让 AI 助手从头到尾完成 SEO 和 GEO 工作：读取 Google Search Console、GA4 和 Bing 站长工具的数据，审计页面和结构化数据，检查 AI 搜索引擎怎么看你的网站，再把修改发布到 WordPress 或托管在 GitHub 上的静态站。共 109 个工具，可以在本机通过 stdio 运行，也可以作为 Streamable HTTP 服务 24 小时运行。</p></div></details>
       <details class="qa"><summary><h3>和其他 SEO MCP 有什么不同？</h3><span class="plus" aria-hidden="true"></span></summary><div class="a"><p>大多数 SEO MCP 只封装一个 API，比如只接 Search Console 或某个关键词数据库。google-seo-mcp 把整个流程放进一个服务：数据（Search Console、GA4、Bing 站长工具、PageSpeed、CrUX）、诊断（排名 8–20 的机会词、关键词互抢、内容衰退、索引覆盖、全站爬取）、GEO 检查（AI 爬虫、llms.txt、问答覆盖、AI 引用），以及发布（WordPress、GitHub 提交、图片转换），每个写入操作都能先预览。</p></div></details>
       <details class="qa"><summary><h3>支持哪些 AI 客户端和模型？</h3><span class="plus" aria-hidden="true"></span></summary><div class="a"><p>任何 MCP 客户端都能用：Claude Code、Claude 桌面版和 claude.ai、ChatGPT、OpenAI Codex、Cursor、VS Code、Gemini CLI、Cline、Cherry Studio、n8n、Dify。ChatGPT 填不了固定令牌，要连 HTTP 服务并走 OAuth。模型需要支持函数调用。</p></div></details>
       <details class="qa"><summary><h3>需要哪些 API 密钥，要花钱吗？</h3><span class="plus" aria-hidden="true"></span></summary><div class="a"><p>服务本身免费。Search Console 和 GA4 用你自己的 Google 服务账号或 OAuth 授权，不收费；PageSpeed Insights、CrUX、Knowledge Graph 用免费的 Google API 密钥；Bing 的数据需要在 Bing 站长工具里免费生成一个 API 密钥。付费的第三方密钥都是可选的，只影响少数几个工具。</p></div></details>
@@ -334,7 +334,7 @@ tool_timeout_sec = 600          <span class="c"># pagespeed、site_crawl 会超�
 
 <footer>
   <div class="wrap">
-    <p>google-seo-mcp 以 MIT 许可开源，作者 <a href="https://github.com/Akxan" rel="author" lang="en">Akxan</a>。<small>版本 <span data-version>0.20.5</span>，更新于 <time datetime="2026-12-19" data-released>2026 年 12 月 19 日</time></small></p>
+    <p>google-seo-mcp 以 MIT 许可开源，作者 <a href="https://github.com/Akxan" rel="author" lang="en">Akxan</a>。<small>版本 <span data-version>0.21.0</span>，更新于 <time datetime="2026-12-19" data-released>2026 年 12 月 19 日</time></small></p>
     <nav aria-label="页脚">
       <a href="https://github.com/Akxan/google-seo-mcp">GitHub</a>
       <a href="https://github.com/Akxan/google-seo-mcp/blob/main/README.zh-CN.md">中文文档</a>

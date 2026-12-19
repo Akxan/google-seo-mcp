@@ -67,6 +67,8 @@ test("hosted server options are read-only and exclude paid tools", () => {
   assert.equal(HOSTED_SERVER_OPTIONS.readOnly, true);
   assert.ok(!HOSTED_SERVER_OPTIONS.toolsets.includes("wordpress") && !HOSTED_SERVER_OPTIONS.toolsets.includes("github") && !HOSTED_SERVER_OPTIONS.toolsets.includes("gmail"));
   for (const t of HOSTED_SERVER_OPTIONS.exclude) assert.equal(isWriteTool(t), false, `${t} is hidden by readOnly already`);
+  // Every tool that calls a paid API with the operator's key: a signed-in stranger must not be able to spend it.
+  for (const t of ["ai_citation_check", "ai_search_sources", "brand_mentions", "reviews_snapshot", "local_rank_check"]) assert.ok(HOSTED_SERVER_OPTIONS.exclude.includes(t), `${t} spends the operator's quota`);
   assert.ok(HOSTED_SCOPES.every((s) => s === "openid" || /readonly|userinfo/.test(s)), "only read-only Google scopes");
 });
 

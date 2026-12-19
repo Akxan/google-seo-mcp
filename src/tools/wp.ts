@@ -709,7 +709,7 @@ export function registerWordPressTools(server: McpServer, sites: WpSite[]) {
       inputSchema: {
         site: siteParam,
         sourceUrl: z.string().url().describe("Public URL of the source image."),
-        filename: z.string().regex(/^[\w.-]+$/).describe("File name to store it under, without a path, e.g. 'juderia-sevilla-noche.webp'."),
+        filename: z.string().regex(/^[\w.-]+$/).describe("File name to store it under, without a path, e.g. 'old-town-at-night.webp'."),
         alt: z.string().describe("Alt text. Describe the picture; leave empty only for purely decorative images."),
         title: z.string().optional(),
         caption: z.string().optional(),

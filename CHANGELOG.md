@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-19
+
+### Added
+- `local_rank_check`: where a business ranks on Google Maps for the searches a customer would type, and who is ahead of it. Each query runs through Places Text Search centred on a point (the business itself by default, or any latitude and longitude: rank changes with where the searcher stands) and comes back with the business's position, the top places with their ratings and review counts, and the median rating and review count of the places above it. Up to ten queries and three pages of twenty per call; each page is one billed request and the reply says how many were spent. The order is Places relevance, close to the local pack but not personalised, so it is for comparing runs over time.
+- `GOOGLE_PLACE_IDS` (optional): a JSON object of site → Place ID. `reviews_snapshot` and `local_rank_check` then take `site`, or nothing at all when one business is registered, instead of a name search. A site that is not registered is an error that lists the ones that are, never a guess.
+- `reviews_snapshot` reports a `trend` when the server has a data directory: new reviews and rating change against the latest earlier day it was called, and against the first snapshot on record. Only the date, the rating and the count are stored (`reviews-history.jsonl`), no review text and no author names.
+
+### Changed
+- `reviews_snapshot` name searches include service-area businesses (guides, tradespeople: businesses with no public address). Places Text Search leaves them out unless asked, so a business could be on Google Maps with reviews and the tool answered "No place found" for its exact name.
+- For a service-area business `local_rank_check` searches from the centre of the area it serves: Google returns no coordinates for such a business, only that area.
+- Places API failures say what to do: a 429 points at the project's own per-day quotas (the usual cause once they have been lowered as a cost guard), a 403 at the key's API restrictions and billing. Google's message names the project number; that part is dropped.
+- A `placeId` must look like a Place ID before it is put in a request path.
+- The hosted (multi-user) mode leaves `local_rank_check` out, as it does every tool that spends the operator's paid quota.
+
 ## [0.20.5] - 2026-12-19
 
 ### Changed
@@ -404,7 +418,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.5...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.5...v0.21.0
 [0.20.5]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.4...v0.20.5
 [0.20.4]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.3...v0.20.4
 [0.20.3]: https://github.com/Akxan/google-seo-mcp/compare/v0.20.2...v0.20.3
