@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { envValue } from "../env.js";
-import * as cheerio from "cheerio";
+import { loadHtml } from "../html.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { heartbeat, resolveDate, round, tool } from "../util.js";
 import { contentWords } from "../text.js";
@@ -584,7 +584,7 @@ export function registerAnalysisTools(server: McpServer) {
       const top = pairs.slice(0, a.top);
       const hostA = new URL(top[0]?.pageA ?? "https://a/").hostname, hostB = new URL(top[0]?.pageB ?? "https://b/").hostname;
       const linkCache = new Map<string, Set<string>>();
-      const outHosts = async (url: string) => { if (linkCache.has(url)) return linkCache.get(url)!; const set = new Set<string>(); try { const res = await fetchWithTimeout(url); const $ = cheerio.load(await res.text()); $("a[href]").each((_, el) => { try { set.add(new URL($(el).attr("href")!, url).hostname); } catch { /* ignore */ } }); } catch { /* ignore */ } linkCache.set(url, set); return set; };
+      const outHosts = async (url: string) => { if (linkCache.has(url)) return linkCache.get(url)!; const set = new Set<string>(); try { const res = await fetchWithTimeout(url); const $ = loadHtml(await res.text()); $("a[href]").each((_, el) => { try { set.add(new URL($(el).attr("href")!, url).hostname); } catch { /* ignore */ } }); } catch { /* ignore */ } linkCache.set(url, set); return set; };
       const toCheck = [...new Set(top.slice(0, a.checkExistingLinks).flatMap((p) => [p.pageA, p.pageB]))];
       await mapLimit(toCheck, 4, outHosts);
       const withLinks = top.map((p) => ({ ...p, aLinksToB: linkCache.has(p.pageA) ? linkCache.get(p.pageA)!.has(hostB) : null, bLinksToA: linkCache.has(p.pageB) ? linkCache.get(p.pageB)!.has(hostA) : null }));
@@ -875,7 +875,7 @@ export function registerAnalysisTools(server: McpServer) {
       const results = data.web?.results ?? [];
       const rows = await mapLimit(results, 4, async (r) => {
         let linksToYou: boolean | null = null;
-        if (a.checkLinks) { try { const pr = await fetchWithTimeout(r.url, {}, 15_000); const $ = cheerio.load(await pr.text()); linksToYou = $("a[href]").toArray().some((el) => { try { return new URL($(el).attr("href")!, r.url).hostname.replace(/^www\./, "").endsWith(dom); } catch { return false; } }); } catch { linksToYou = null; } }
+        if (a.checkLinks) { try { const pr = await fetchWithTimeout(r.url, {}, 15_000); const $ = loadHtml(await pr.text()); linksToYou = $("a[href]").toArray().some((el) => { try { return new URL($(el).attr("href")!, r.url).hostname.replace(/^www\./, "").endsWith(dom); } catch { return false; } }); } catch { linksToYou = null; } }
         return { title: r.title, url: r.url, host: new URL(r.url).hostname, snippet: r.description, excerpts: r.extra_snippets?.slice(0, 5), age: r.age ?? r.page_age, linksToYou };
       });
       return { brand: a.brand, query: q, offset: a.offset, freshness: a.freshness ?? "all time", results: rows.length, unlinkedMentions: rows.filter((r) => r.linksToYou === false), linkedMentions: rows.filter((r) => r.linksToYou === true).length, all: rows, more: rows.length === a.count && a.offset < 9 ? `Call again with offset=${a.offset + 1} for the next ${a.count}.` : undefined };

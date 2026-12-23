@@ -6,7 +6,7 @@ import { resolveDate, round, tool, heartbeat } from "../util.js";
 import { isQuestion } from "../text.js";
 import { wpPostIndexForHost } from "./wp.js";
 import { collectSitemapUrls, fetchWithTimeout } from "./web.js";
-import * as cheerio from "cheerio";
+import { loadHtml } from "../html.js";
 
 const DIMENSIONS = ["query", "page", "country", "device", "date", "hour", "searchAppearance", "brandedClassification"] as const;
 // The API accepts only these as *filter* dimensions; filtering on "date" is rejected with HTTP 400.
@@ -602,9 +602,9 @@ export function registerSearchConsoleTools(server: McpServer) {
           const url = toCheck[i++];
           try {
             const res = await fetchWithTimeout(url);
-            const $ = cheerio.load(await res.text());
+            const $ = loadHtml(await res.text());
             const faqSchema = $('script[type="application/ld+json"]').toArray().some((el) => /"FAQPage"/.test($(el).text()));
-            const headings = $("h1, h2, h3, h4").map((_, el) => $(el).text().replace(/\s+/g, " ").trim()).get();
+            const headings = $("h1, h2, h3, h4").toArray().map((el) => $(el).text().replace(/\s+/g, " ").trim());
             pageInfo.set(url, { faqSchema, headings });
           } catch (e) { pageInfo.set(url, { faqSchema: false, headings: [], error: (e as Error).message }); }
         }

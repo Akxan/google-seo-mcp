@@ -5,7 +5,7 @@
 import { gunzipSync } from "node:zlib";
 import { envValue } from "../env.js";
 import { z } from "zod";
-import * as cheerio from "cheerio";
+import type * as cheerio from "cheerio";
 import { imageSize, disableTypes } from "image-size";
 
 // Same advisories as in crawl.ts (GHSA-w3rx-r6r6-pgpr / GHSA-5p2g-fcmc-qvqq): favicon bytes come from
@@ -15,6 +15,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import sharp from "sharp";
 import { heartbeat, round, tool, withImages, type ResultImage } from "../util.js";
 import { safeFetch } from "../net.js";
+import { loadHtml, removeAll, textWithoutCode } from "../html.js";
 import { countWords, displayWidth } from "../text.js";
 
 const UA = "Mozilla/5.0 (compatible; google-seo-mcp/0.1; +https://github.com/Akxan/google-seo-mcp)";
@@ -496,7 +497,7 @@ export function hiddenAiText($: cheerio.CheerioAPI): string[] {
     const $el = $(el);
     const hidden = $el.is("[hidden], [aria-hidden='true'], .sr-only, .visually-hidden, .screen-reader-text") || HIDDEN_STYLE.test($el.attr("style") ?? "");
     if (!hidden) return;
-    const text = $el.clone().find("script, style").remove().end().text().replace(/\s+/g, " ").trim();
+    const text = textWithoutCode(el).replace(/\s+/g, " ").trim();
     if (text.length < 15 || !AI_DIRECTED.some((re) => re.test(text))) return;
     out.add(text.slice(0, 200));
   });
@@ -512,7 +513,7 @@ export async function auditPage(url: string, opts: AuditOptions = {}) {
   const html = await response.text();
   const ms = Date.now() - t0;
   const finalUrl = stripCacheBuster(response.url || a.url);
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   const base = new URL(finalUrl);
   const text = (sel: string) => $(sel).first().text().trim();
   const attr = (sel: string, n: string) => $(sel).first().attr(n)?.trim();
@@ -524,13 +525,13 @@ export async function auditPage(url: string, opts: AuditOptions = {}) {
   const canonical = attr('link[rel="canonical"]', "href");
   const canonicalAbs = canonical ? stripCacheBuster(new URL(canonical, finalUrl).toString()) : undefined;
   const lang = $("html").attr("lang");
-  const hreflang = $('link[rel="alternate"][hreflang]').map((_, el) => ({ hreflang: $(el).attr("hreflang"), href: $(el).attr("href") })).get();
-  const og = Object.fromEntries($('meta[property^="og:"]').map((_, el) => [[$(el).attr("property"), $(el).attr("content")]]).get());
-  const feeds = $('link[rel~="alternate"][href][type*="rss"], link[rel~="alternate"][href][type*="atom"]').map((_, el) => { try { return { title: $(el).attr("title"), href: new URL($(el).attr("href")!, finalUrl).toString() }; } catch { return null; } }).get().filter(Boolean);
+  const hreflang = $('link[rel="alternate"][hreflang]').toArray().map((el) => ({ hreflang: $(el).attr("hreflang"), href: $(el).attr("href") }));
+  const og = Object.fromEntries($('meta[property^="og:"]').toArray().map((el) => [$(el).attr("property"), $(el).attr("content")]));
+  const feeds = $('link[rel~="alternate"][href][type*="rss"], link[rel~="alternate"][href][type*="atom"]').toArray().map((el) => { try { return { title: $(el).attr("title"), href: new URL($(el).attr("href")!, finalUrl).toString() }; } catch { return null; } }).filter((f) => f !== null);
   const iconLinks = collectIcons($, finalUrl);
   const faviconPick = pickFavicon(iconLinks, finalUrl);
   const favicon = a.checkFavicon ? await verifyFavicon(faviconPick, base.origin) : { ...faviconPick, issues: [] as string[] };
-  const headings = $("h1, h2, h3").map((_, el) => ({ tag: el.tagName.toLowerCase(), text: $(el).text().replace(/\s+/g, " ").trim().slice(0, 160) })).get();
+  const headings = $("h1, h2, h3").toArray().map((el) => ({ tag: el.tagName.toLowerCase(), text: $(el).text().replace(/\s+/g, " ").trim().slice(0, 160) }));
   const h1s = headings.filter((h) => h.tag === "h1");
   const imgs = $("img").toArray();
   // `alt=""` is the correct markup for decorative images (WCAG, Google): only a *missing* attribute is a defect.
@@ -550,7 +551,7 @@ export async function auditPage(url: string, opts: AuditOptions = {}) {
   const jsonLdTypes = extractJsonLdTypes($);
   const backButton = backButtonSignals($);
   const hiddenForAi = hiddenAiText($);
-  $("script, style, noscript, template").remove();
+  removeAll($("script, style, noscript, template"));
   const bodyText = $("body").text().replace(/\s+/g, " ").trim();
   const wordCount = countWords(bodyText);
 

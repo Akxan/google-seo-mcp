@@ -5,7 +5,8 @@
  */
 import { z } from "zod";
 import { envValue } from "../env.js";
-import * as cheerio from "cheerio";
+import { findIn, loadHtml, removeAll } from "../html.js";
+import type * as cheerio from "cheerio";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { round, tool, heartbeat, resolveDate } from "../util.js";
 import { contentWords, countWords, firstWords, isQuestion, QUESTION_TERMS, splitSentences } from "../text.js";
@@ -24,7 +25,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 async function loadPage(url: string, fresh = false) {
   const res = fresh ? await fetchMaybeFresh(url, true) : await fetchWithTimeout(url);
   const html = await res.text();
-  return { res, html, $: cheerio.load(html) };
+  return { res, html, $: loadHtml(html) };
 }
 
 export function extractJsonLd($: cheerio.CheerioAPI): { blocks: unknown[]; invalid: number } {
@@ -277,13 +278,13 @@ function analyzePage(url: string, $: cheerio.CheerioAPI, html: string) {
   const has = (t: string) => nodes.some((n) => typesOf(n).includes(t));
   const $main = $("main, article, [role=main]").first().length ? $("main, article, [role=main]").first() : $("body");
   const h1 = $("h1").first().text().replace(/\s+/g, " ").trim();
-  const headings = $main.find("h2, h3").map((_, el) => $(el).text().replace(/\s+/g, " ").trim()).get().filter(Boolean);
+  const headings = findIn($, $main, "h2, h3").toArray().map((el) => $(el).text().replace(/\s+/g, " ").trim()).filter(Boolean);
   const questionHeadings = headings.filter(isQuestion);
-  const paragraphs = $main.find("p").map((_, el) => $(el).text().replace(/\s+/g, " ").trim()).get().filter((t) => t.length > 40);
+  const paragraphs = findIn($, $main, "p").toArray().map((el) => $(el).text().replace(/\s+/g, " ").trim()).filter((t) => t.length > 40);
   const firstParagraph = paragraphs[0] ?? "";
   const h1Overlap = keywordOverlap(h1, firstParagraph);
-  const lists = $main.find("ul, ol").length;
-  const tables = $main.find("table").length;
+  const lists = findIn($, $main, "ul, ol").length;
+  const tables = findIn($, $main, "table").length;
   const faqHeading = headings.some(isFaqHeading);
   const faqSchema = has("FAQPage");
   const authorSchema = nodes.some((n) => n.author);
@@ -293,7 +294,7 @@ function analyzePage(url: string, $: cheerio.CheerioAPI, html: string) {
   const base = new URL(url);
   const externalDomains = new Set<string>();
   let externalDofollow = 0;
-  $main.find("a[href]").each((_, el) => {
+  findIn($, $main, "a[href]").each((_, el) => {
     try { const u = new URL($(el).attr("href")!, url); if (u.hostname !== base.hostname && /^https?:$/.test(u.protocol)) { externalDomains.add(u.hostname); if (!/nofollow/i.test($(el).attr("rel") ?? "")) externalDofollow++; } } catch { /* ignore */ }
   });
   const text = $main.text().replace(/\s+/g, " ").trim();
@@ -303,7 +304,7 @@ function analyzePage(url: string, $: cheerio.CheerioAPI, html: string) {
   // so look at short elements as well as headings, in every supported language.
   const summarySection = headings.some((h) => /summary|tl;dr|key takeaways|in short|resumen|en resumen|puntos clave|conclusi/i.test(h) || isSummaryLabel(h))
     || /\b(tl;dr|key takeaways|in short)\b/i.test(text.slice(0, 3000))
-    || $main.find("strong, b, dt, summary, h4, h5, h6, p, span, figcaption").toArray().some((el) => {
+    || findIn($, $main, "strong, b, dt, summary, h4, h5, h6, p, span, figcaption").toArray().some((el) => {
       const t = $(el).text().replace(/\s+/g, " ").trim();
       return t.length > 0 && t.length <= 60 ? isSummaryLabel(t) : /^.{2,40}?\s*[:：]/u.test(t) && isSummaryLabel(t.slice(0, 45));
     });
@@ -383,7 +384,7 @@ const LEAD_LIMIT = 60;
 
 export function splitBlocks($: cheerio.CheerioAPI, maxBlocks = 80): AnswerBlock[] {
   const root = $("main").first().length ? $("main").first() : $("body");
-  root.find("script, style, nav, header, footer, aside, noscript, form, template").remove();
+  removeAll(findIn($, root, "script, style, nav, header, footer, aside, noscript, form, template"));
   const blocks: AnswerBlock[] = [];
   let cur: AnswerBlock = { heading: "", level: 0, text: "", words: 0, hasList: false, hasTable: false, hasNumber: false };
   const push = () => {
@@ -392,7 +393,7 @@ export function splitBlocks($: cheerio.CheerioAPI, maxBlocks = 80): AnswerBlock[
     cur.hasNumber = /\d/.test(cur.text);
     if (cur.heading || cur.words) blocks.push(cur);
   };
-  root.find("h1, h2, h3, h4, p, li, blockquote, td, dd").each((_, el) => {
+  findIn($, root, "h1, h2, h3, h4, p, li, blockquote, td, dd").each((_, el) => {
     if (blocks.length >= maxBlocks) return false;
     const tag = String((el as { tagName?: string }).tagName ?? "").toLowerCase();
     const text = $(el).text().replace(/\s+/g, " ").trim();
@@ -814,7 +815,7 @@ export function registerGeoTools(server: McpServer) {
       const home = await loadPage(`${origin}/`);
       const $ = home.$;
       const nodes = flattenNodes(extractJsonLd($).blocks);
-      const links = $("a[href]").map((_, el) => ({ href: $(el).attr("href")!, text: $(el).text().replace(/\s+/g, " ").trim().toLowerCase() })).get();
+      const links = $("a[href]").toArray().map((el) => ({ href: $(el).attr("href")!, text: $(el).text().replace(/\s+/g, " ").trim().toLowerCase() }));
       const findLink = (re: RegExp) => links.find((l) => re.test(l.href.toLowerCase()) || re.test(l.text));
       const resolve = (href?: string) => { try { return href ? new URL(href, origin).toString() : null; } catch { return null; } };
       const about = resolve(findLink(/about|sobre|nosotros|quienes|qui[eé]nes somos|chi siamo|über uns/)?.href);
@@ -989,7 +990,7 @@ export function registerGeoTools(server: McpServer) {
       if (a.kind === "faq" || a.kind === "all") {
         const $main = $("main, article, [role=main]").first().length ? $("main, article, [role=main]").first() : $("body");
         const qa: { q: string; a: string }[] = [];
-        $main.find("h2, h3, h4").each((_, el) => {
+        findIn($, $main, "h2, h3, h4").each((_, el) => {
           const q = $(el).text().replace(/\s+/g, " ").trim();
           if (!isQuestion(q) || q.length < 8) return;
           let ans = "";

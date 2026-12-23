@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.21.7] - 2026-12-23
+
+### Security
+- A hostile page can no longer hold the server's only thread. The page tools read HTML that other people wrote, and `cheerio` rests on a version of `domutils` with six fresh advisories about deeply nested or very wide documents; the fix (`domutils` 4.1) cannot be loaded by `cheerio` 1.2, so the tools now avoid the affected calls. A 0.4 MB page nested 40,000 levels deep kept `page_audit` busy for 10 s before it failed; it is now refused in under 0.1 s, with the likely cause (a tag opened in a loop and never closed). The limit is 1,000 levels: real pages stay under 100.
+- `parse5` 8.1.1 through `overrides` (`cheerio` 1.2.0 still asks for 7.x): two low surrogates in a row threw an uncaught error. No page fetched by the tools could trigger it, because decoding the response already replaces such characters.
+- `hono` 4.13.28 (via the MCP SDK), which fixes an AWS Lambda adapter this server does not use.
+
+### Fixed
+- `geo_page_score` took 15 s on a page with 40,000 blocks side by side, and `page_audit` 2.7 s on one with 50,000 scripts; both now take about half a second or less. Four `cheerio` calls compared or copied the whole list again for every element. Every page tool goes through the new `src/html.ts`, which does the same in one pass, and a test keeps the slow calls from coming back. Eight tools were run on ten real pages before and after: all 80 answers are identical.
+
 ## [0.21.6] - 2026-12-19
 
 ### Security
@@ -471,7 +481,8 @@ Code scanning (CodeQL) is now on for this repository. Its first run reported ten
 - Tool annotations, server instructions, `--read-only` mode, `--toolsets` filtering, `.env` auto-loading, smoke test with tool snapshot, secret-scan git hooks.
 - stdio and stateless Streamable HTTP transports with Bearer auth.
 
-[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.6...HEAD
+[Unreleased]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.7...HEAD
+[0.21.7]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.6...v0.21.7
 [0.21.6]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.5...v0.21.6
 [0.21.5]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.4...v0.21.5
 [0.21.4]: https://github.com/Akxan/google-seo-mcp/compare/v0.21.3...v0.21.4

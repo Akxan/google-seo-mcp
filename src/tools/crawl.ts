@@ -2,7 +2,7 @@
  * Site-wide checks: site_crawl, hreflang_check, compare_pages, social_preview_check, keyword_suggest.
  */
 import { z } from "zod";
-import * as cheerio from "cheerio";
+import { findIn, loadHtml, removeAll } from "../html.js";
 import { imageSize, disableTypes } from "image-size";
 
 // GHSA-w3rx-r6r6-pgpr / GHSA-5p2g-fcmc-qvqq: the ICNS, JXL and HEIF parsers can loop forever on crafted input.
@@ -90,7 +90,7 @@ export function registerCrawlTools(server: McpServer) {
               if (finalKey !== key && seen.has(finalKey) && r.redirectChain.length) return; // redirected onto a page crawled separately
               const d = depth.get(key) ?? Infinity;
               // discover links (from the HTML auditPage already fetched, instead of downloading the page again)
-              const $ = cheerio.load(r.html ?? "");
+              const $ = loadHtml(r.html ?? "");
               const found = new Set<string>();
               $("a[href]").each((_, el) => { try { const u = cleanUrl(new URL($(el).attr("href")!, finalUrl).toString()); if (allowed(u)) found.add(u); } catch { /* ignore */ } });
               for (const u of found) {
@@ -180,8 +180,8 @@ export function registerCrawlTools(server: McpServer) {
         const abs = (href: string) => { try { return normalizeUrl(new URL(href, url).toString()); } catch { return null; } };
         try {
           const res = await fetchWithTimeout(url);
-          const $ = cheerio.load(await res.text());
-          const fromHtml = $('link[rel~="alternate"][hreflang]').map((_, el) => ({ lang: ($(el).attr("hreflang") ?? "").trim().toLowerCase(), href: abs($(el).attr("href") ?? "") })).get();
+          const $ = loadHtml(await res.text());
+          const fromHtml = $('link[rel~="alternate"][hreflang]').toArray().map((el) => ({ lang: ($(el).attr("hreflang") ?? "").trim().toLowerCase(), href: abs($(el).attr("href") ?? "") }));
           // RFC 8288 Link header: <https://example.com/en/>; rel="alternate"; hreflang="en"
           const fromHeader = parseLinkHeader(res.headers.get("link")).filter((l) => /(^|\s)alternate(\s|$)/i.test(l.params.rel ?? "") && l.params.hreflang).map((l) => ({ lang: l.params.hreflang.trim().toLowerCase(), href: abs(l.url) }));
           const merge = (list: { lang: string; href: string | null }[], source: string): Alt[] => list.filter((x) => x.href && x.lang).map((x) => ({ lang: x.lang, href: x.href!, source }));
@@ -248,8 +248,8 @@ export function registerCrawlTools(server: McpServer) {
       const rows = await mapLimit(urls, 4, async (url) => {
         try {
           const r = await auditPage(url, { maxHeadings: 40, maxImagesMissingAlt: 0, keepHtml: true });
-          const $ = cheerio.load(r.html ?? "");
-          $("script, style, nav, header, footer, noscript").remove();
+          const $ = loadHtml(r.html ?? "");
+          removeAll($("script, style, nav, header, footer, noscript"));
           const $main = $("main, article").first().length ? $("main, article").first() : $("body");
           const text = $main.text().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, " ");
           const freq = new Map<string, number>();
@@ -257,7 +257,7 @@ export function registerCrawlTools(server: McpServer) {
           for (const w of contentWords(text)) if ((w.length > 3 || /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(w)) && !STOP.has(w) && !/^\d+$/.test(w)) freq.set(w, (freq.get(w) ?? 0) + 1);
           const terms = [...freq.entries()].sort((x, y) => y[1] - x[1]).slice(0, 80);
           const blocked = r.wordCount < 60 && /checking your browser|just a moment|verify you are human|access denied|enable javascript and cookies/i.test($("body").text());
-          return { url, status: r.status, blocked: blocked || undefined, note: blocked ? "Anti-bot page returned instead of content; word counts and terms are not meaningful" : undefined, title: r.title.text, titleLength: r.title.length, descriptionLength: r.metaDescription.length, wordCount: r.wordCount, h1: r.headings.h1Count, h2: r.headings.h2Count, h3: r.headings.h3Count, lists: $main.find("ul, ol").length, tables: $main.find("table").length, images: r.images.total, internalLinks: r.links.internal, externalLinks: r.links.external, schema: r.structuredData, fetchMs: r.fetchMs, htmlKB: Math.round(r.htmlBytes / 1024), outline: r.headings.outline.map((h) => `${h.tag}: ${h.text}`), terms: Object.fromEntries(terms) };
+          return { url, status: r.status, blocked: blocked || undefined, note: blocked ? "Anti-bot page returned instead of content; word counts and terms are not meaningful" : undefined, title: r.title.text, titleLength: r.title.length, descriptionLength: r.metaDescription.length, wordCount: r.wordCount, h1: r.headings.h1Count, h2: r.headings.h2Count, h3: r.headings.h3Count, lists: findIn($, $main, "ul, ol").length, tables: findIn($, $main, "table").length, images: r.images.total, internalLinks: r.links.internal, externalLinks: r.links.external, schema: r.structuredData, fetchMs: r.fetchMs, htmlKB: Math.round(r.htmlBytes / 1024), outline: r.headings.outline.map((h) => `${h.tag}: ${h.text}`), terms: Object.fromEntries(terms) };
         } catch (e) { return { url, error: (e as Error).message }; }
       });
       const yours = rows[0] as { terms?: Record<string, number>; wordCount?: number };
@@ -279,7 +279,7 @@ export function registerCrawlTools(server: McpServer) {
     },
     tool(async (a) => {
       const res = await fetchWithTimeout(a.url);
-      const $ = cheerio.load(await res.text());
+      const $ = loadHtml(await res.text());
       const meta = (sel: string) => $(sel).first().attr("content")?.trim() ?? null;
       const og = { title: meta('meta[property="og:title"]'), description: meta('meta[property="og:description"]'), image: meta('meta[property="og:image"]'), imageAlt: meta('meta[property="og:image:alt"]'), url: meta('meta[property="og:url"]'), type: meta('meta[property="og:type"]'), siteName: meta('meta[property="og:site_name"]'), locale: meta('meta[property="og:locale"]') };
       const tw = { card: meta('meta[name="twitter:card"]'), title: meta('meta[name="twitter:title"]'), description: meta('meta[name="twitter:description"]'), image: meta('meta[name="twitter:image"]'), site: meta('meta[name="twitter:site"]') };
